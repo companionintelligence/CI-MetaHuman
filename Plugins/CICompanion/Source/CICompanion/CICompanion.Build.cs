@@ -26,7 +26,10 @@ public class CICompanion : ModuleRules
 		{
 			"AudioCapture",
 			"AudioCaptureCore",
-			"AudioMixer"
+			"AudioMixer",
+			// UCompanionStageDirector films with an ACineCameraActor: a focal length on a filmback
+			// per shot, composed with sensor shift. An engine runtime module in 5.5 through 5.8.
+			"CinematicCamera"
 		});
 
 		// ---------------------------------------------------------------------------------------
@@ -86,17 +89,32 @@ public class CICompanion : ModuleRules
 		// fail until the compatibility table is taught about it, which is the intended behaviour.
 
 		// ---------------------------------------------------------------------------------------
-		// Pixel Streaming (not yet a dependency, on purpose)
+		// Pixel Streaming
 		// ---------------------------------------------------------------------------------------
 		//
-		// Nothing in this module references Pixel Streaming today -- a search for "PixelStreaming"
-		// across the whole plugin Source tree returns no files -- so adding the modules now would be a
-		// dependency with no consumer.
+		// One consumer so far: UCompanionRuntimeSubsystem resets the conversation when the last
+		// viewer disconnects, through UPixelStreaming2Delegates::OnAllConnectionsClosedNative. That
+		// class lives in the PixelStreaming2 module in both 5.5.4 and 5.8.4, with the same delegate
+		// name and signature, so this one module is all it needs. CICompanion.uplugin lists the
+		// PixelStreaming2 plugin for the same reason.
+		PrivateDependencyModuleNames.Add("PixelStreaming2");
+
+		// ---------------------------------------------------------------------------------------
+		// Live Link
+		// ---------------------------------------------------------------------------------------
+		//
+		// The face driver's Live Link sink (Avatar/CompanionLiveLinkFaceSource) publishes the composed
+		// face as a Live Link subject for a MetaHuman face, whose ABP_MH_LiveLink remaps the ARKit
+		// curves onto RigLogic (the resident "Eliza", MetaHuman variant). ILiveLinkClient and
+		// ILiveLinkSource live in the engine's LiveLinkInterface runtime module in both 5.5.4 and
+		// 5.8.4; the client itself is provided at runtime by the LiveLink plugin, which the .uproject
+		// enables. Without it the sink logs and stays off; the morph sink is unaffected.
+		PrivateDependencyModuleNames.Add("LiveLinkInterface");
 		//
 		// When the browser -> C++ text path lands (Docs/GAP-ANALYSIS.md gap #2, "nobody can address
 		// her"), add:
 		//
-		//     PrivateDependencyModuleNames.AddRange(new string[] { "PixelStreaming2", "PixelStreaming2Input" });
+		//     PrivateDependencyModuleNames.Add("PixelStreaming2Input");
 		//     if (minor >= 8)
 		//     {
 		//         // 5.8 split several public headers into these modules; they do not exist in 5.5.

@@ -37,8 +37,8 @@ now survives real Kokoro output (it previously segfaulted on it).
 ~~**But no audio has ever reached a browser.**~~ **RESOLVED 2026-08-06.** It reaches a browser and
 it is audible: speech measured at `peakRms` 0.0769 against a 0.0211 room-tone floor, 3.65x. UE had
 been transmitting correctly all along — the stock frontend simply never attached the inbound audio
-track to the `<video>` element it built from the video track alone. One script in the already-mounted
-`Deployment/pixelstreaming/player.html` closes it. See `REPO-STATE.md` §5 for the measurements and
+track to the `<video>` element it built from the video track alone. The pinned signalling image
+build applies `Deployment/patch_pixelstreaming_player.py` to Epic's player source. See `REPO-STATE.md` §5 for the measurements and
 for why this hid so well.
 
 ~~Also missing: **barge-in**.~~ **DONE.** `UCompanionRuntimeSubsystem::CancelUtterance` now stops the
@@ -91,9 +91,12 @@ per unit of perceived aliveness. **Gaze first**: it costs least and buys most.
 - **No metrics.** Turn latency, failure rate and audio underruns are visible only by reading
   container logs over SSH. There is no dashboard and no alert; the stream can be down and nobody
   knows until someone looks.
-- **Single session.** One UE process, one streamer, one viewer. A second visitor shares the same
-  camera and the same conversation. Multi-tenancy is not a tuning exercise — it is a second UE
-  instance per viewer, or a redesign.
+- **Single session.** One UE process, one streamer, one viewer. A second visitor used to share
+  the same camera and the same conversation; the signalling server now admits one player per
+  streamer (`--max_players=1` in `Deployment/signalling-start.sh`) and refuses the next with
+  "Streamer … is full", and the app resets the conversation and chat log when that viewer leaves
+  (`UCompanionRuntimeSubsystem::ResetForNextViewer`), so the next one starts fresh.
+  Multi-tenancy is not a tuning exercise — it is a second UE instance per viewer, or a redesign.
 - **No auth.** `:8090` is open on the tailnet. The OIDC gate has never worked: the issuer was
   wrong, and `CI_HUB_TOKEN` is still the literal placeholder `__NEEDS__` (`HANDOFF.md` Lesson 15).
 - **No cost/roll-back story.** Deploying is a 25-minute cook; reverting is another. There is no

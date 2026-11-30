@@ -34,13 +34,16 @@ Deployment/.env.edge
 /Samples/
 
 # Authored at build time by Deployment/author_diorama.py — generated content, not source.
-# Scripts/BuildNative.ps1 stages Nia here and re-imports the props on every build, exactly as
+# Scripts/BuildNative.ps1 stages Nia here (only with -Resident Nia) and re-imports the props on every build, exactly as
 # the container cook does. The set is DEFINED by that script; these are its output, and
 # committing them would be committing a build artifact of one engine version.
 /Content/CC_ControlRig_Nia/
 /Content/Diorama/
 /Content/Seo/
 /Content/Audio/
+# The authoring run's result, written beside the map it vouches for (the image builds' CHECK_MAP and
+# BuildNative.ps1 -SkipAuthoring read it there).
+/Content/AUTHOR_RESULT.txt
 Content/Maps/CompanionStage.umap.orig
 MetaHumanLocalLLM.uproject.orig
 
@@ -57,3 +60,9 @@ conversation_e2e_results.json
 
 # Audit capture output: reproducible, ~40 MB of PNG/GIF. The report .md is what matters.
 Docs/audit-*/media/
+
+# The resident Eliza (Deployment/author_diorama.py, MHLLM_RESIDENT=eliza). Her content is STAGED here by
+# Scripts/BuildNative.ps1 -Resident Eliza (or copied in by the core-2 authoring run) from private storage,
+# never committed: /Content/Eliza/ is the built variant, /Content/EditableCharacters/ the MetaHuman source.
+/Content/Eliza/
+/Content/EditableCharacters/

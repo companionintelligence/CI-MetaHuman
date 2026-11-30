@@ -30,6 +30,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "LiveLink",
+			"Enabled": true
+		},
+		{
 			"Name": "OpenXR",
 			"Enabled": true
 		},
@@ -128,6 +132,20 @@
 			"Name": "AIAssistant",
 			"Enabled": true,
 			"Optional": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "VibeUE",
+			"Enabled": true,
+			"TargetAllowList": [
+				"Editor"
+			]
+		},
+		{
+			"Name": "VibeMetaHumans",
+			"Enabled": true,
 			"TargetAllowList": [
 				"Editor"
 			]

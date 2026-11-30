@@ -2,7 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Templates/Function.h"
 #include "Voice/VisemePlanner.h"
+#include "Avatar/CompanionSetState.h"
 #include "CompanionRuntimeSubsystem.generated.h"
 
 class AMetaHumanCompanionCharacter;
@@ -78,13 +80,49 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "MetaHumanLLM")
 	void FocusChatInput();
 
+	// The words of the permanent "she is an AI" line (SCompanionAiNotice), empty when there is none.
+	// It exists whenever the companion does, whatever MHLLM_HUD or the console say.
+	FString GetAiNoticeText() const;
+
+	// Clears what one viewer's session left behind, so the next viewer starts a fresh conversation:
+	// the companion's history (re-seeded with the system prompt; with MHLLM_MEMORY=1 the saved
+	// transcript too), the reply in flight, the voice and the mouth, any listening, and the chat log
+	// on screen.
+	//
+	// Called when the LAST Pixel Streaming viewer disconnects (OnWorldBeginPlay binds it to
+	// UPixelStreaming2Delegates::OnAllConnectionsClosedNative). The app is one process with one
+	// conversation, and before this a viewer who connected after someone else inherited that
+	// person's whole conversation: on screen in the chat log, and in the history re-sent to the
+	// model with every turn. The signalling server admits one viewer per streamer
+	// (Deployment/signalling-start.sh, --max_players=1), so "all connections closed" is "the viewer
+	// left". Public so a native host or a test can start a new session the same way.
+	UFUNCTION(BlueprintCallable, Category = "MetaHumanLLM")
+	void ResetForNextViewer();
+
+	// What the visitor sees her doing, for the set to show it (design 10.7): Speaking while her
+	// voice plays, Thinking while a turn is with the model, Listening while the visitor has text in
+	// the box, else Idle. UCompanionSetStateDisplay and UTapeReelSpinner read it every tick.
+	ECompanionPresence GetPresence() const;
+
+	// Whether "/console" in the chat box may open the operator console: MHLLM_CONSOLE_COMMAND when
+	// set, else only when the process does not stream to visitors (the experience critique: any
+	// stream visitor could open it). Injectable for the specs.
+	static bool ConsoleCommandAllowed(TFunctionRef<FString(const TCHAR*)> Lookup, const TCHAR* CommandLine);
+	bool ConsoleCommandAllowed() const;
+
 private:
+	// The OnAllConnectionsClosedNative binding, removed in Deinitialize: the delegates object is a
+	// rooted singleton that outlives every world.
+	FDelegateHandle ViewersLeftHandle;
+
 	void CreateHud();
 	void HandleHudTextSubmitted(const FString& Text);
 
 	// The presentation half of "a user turn arrived", shared by every input path so typed and spoken
-	// turns cannot drift into looking different to the viewer.
-	void AnnounceUserTurn(const FString& Text);
+	// turns cannot drift into looking different to the viewer. Returns false when the stage holds
+	// the turn (typed in the lobby: answered when the opening lands), in which case the caller must
+	// not submit it now.
+	bool AnnounceUserTurn(const FString& Text);
 
 	// Connects the HUD's mic button to the STT backend.
 	//
@@ -143,6 +181,12 @@ private:
 	// but it leaves an empty placeholder slot in the viewport for every world that ever ran.
 	TSharedPtr<class SWidget> HudSlot;
 	TSharedPtr<class SWidget> SettingsPanelSlot;
+
+	// The permanent AI notice and its viewport wrapper. Built before the HUD and independent of it,
+	// and stacked above it and the console, so that nothing that hides or covers them hides it.
+	void CreateAiNotice();
+	TSharedPtr<class SCompanionAiNotice> AiNotice;
+	TSharedPtr<class SWidget> AiNoticeSlot;
 
 	// Pushes changed settings to the systems that own them. Only the subsystems the diff marks
 	// dirty are touched: rebinding the face or restarting audio on every edit would hitch a live
@@ -251,6 +295,8 @@ private:
 	// a lie if this path pretended audio had arrived.
 	bool bAudioFailed = false;
 	bool bMouthDriven = false;
+	// A turn is with the model and no reply has come back yet (GetPresence's Thinking).
+	bool bAwaitingReply = false;
 	FTimerHandle AlignmentGraceHandle;
 
 	UPROPERTY(Transient)

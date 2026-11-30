@@ -6,6 +6,24 @@
 > [`PRODUCT-GAPS.md`](PRODUCT-GAPS.md) (product-level, 2026-07-30) and marks which of their rows
 > have since changed.
 
+## Companion Avatar MetaHuman edition (2026-11-27)
+
+Reviewed against `main` at `9ba8260`. Eliza's MPFB variant has recorded in-game checks for face motion
+and rig binding. The in-house MetaHuman variant already has a runtime path through Live Link and
+an opt-in stage authoring path. The expected Eliza staging area on core-2 had no manifest at review
+time. The older Seo exports are present for the legacy opt-in resident. [Eliza verification](verification-2026-11-13-eliza/README.md),
+[resident and asset details](SCENE-AUTHORING.md#the-resident).
+
+| Step | Completion evidence |
+| --- | --- |
+| Assemble Eliza in UE 5.8 | Use the existing VibeMetaHumans editor plugin to author Eliza with the full joints and blendshapes rig and downloaded texture sources. Confirm the licensee's terms acceptance and cloud run approval recorded in the project notice. Keep the editable source and its export in the private asset store. [Editor setup](EDITOR-AI-TOOLS.md), [owner prerequisites](https://github.com/companionintelligence/CI-MetaHuman/blob/9ba8260/NOTICE.md#L303-L311), [Epic assembly docs](https://dev.epicgames.com/documentation/en-us/metahuman/creating-a-character). |
+| Author the map | Stage the Eliza folder with `eliza_manifest.json` declaring `id: eliza` and `variant: metahuman`. Its asset references need the assembled Blueprint, retargeted body idle and all attached garments. Run the Windows build with `-Resident Eliza -ElizaContent <folder> -ElizaVariant metahuman` or the equivalent Linux author run with `MHLLM_RESIDENT=eliza` and `MHLLM_ELIZA_VARIANT=metahuman`. Require `resident: ELIZA placed (variant=metahuman`, a matching map hash and `SUCCESS` in the authoring result. [Build and deploy](BUILD-AND-DEPLOY.md), [resident authoring](SCENE-AUTHORING.md#the-resident). |
+| Verify the cooked face | In a Development package check the `ARKitMH` mapping resolves 38/38 profile curves, Live Link subject `Eliza` drives `ABP_MH_LiveLink`, and the jaw-open survival probe moves the RigLogic control. Capture a fixed utterance with P/B/M closures, a pause and interruption. Confirm visible mouth and eye motion, silence at rest and attached garments in the output. [Face pipeline](FACE-PIPELINE.md#332-elizas-metahuman-variant-arkitmh-over-live-link). |
+| Deliver a private Avatar preview | Build the Linux Pixel Streaming image with `--build-arg RESIDENT=eliza --build-arg ELIZA_VARIANT=metahuman` using the verified authored tree. Test a checked voice turn, cancellation, and reconnect from desktop and mobile browsers in a separate preview session. Record stream startup, time to first audio, and audio-to-face timing using the same utterance fixtures as Unity Avatar. [Companion Avatar work](https://github.com/companionintelligence/companion-unity/pull/9). |
+
+VibeMetaHumans audio-driven animation can supply a reference clip during authoring. The packaged
+stream uses the existing utterance clock, face compositor and Live Link sink for live turns.
+
 ---
 
 ## 1. Where the product is
@@ -193,5 +211,5 @@ the correct spend is **zero**.
 | **The environment eats itself** | Docker state on core-2 has been destroyed repeatedly. Restoring costs an 85 GB pull plus a 20-minute cook, and nothing restarts the stream after a reboot |
 | **One-at-a-time everything** | Every latency figure in this repo is a single user. Concurrency is unmeasured |
 | **CI-Hub does not proxy inference** | The `CI_HUB_*` path 404s in every configuration. It survives in the config because it still supplies a base URL, but it is not a working backend |
-| **Licensing** | Nia's Character Creator licence states *"Allows usage with AI: No."* The user has stated licensing is handled; it is recorded here because this is a document about an AI-driven character. MetaHuman assets may be rendered and animated but **not** used to train or enhance models |
+| **Licensing** | Both photoreal residents are Fab content whose listings state *"Allows usage with AI: No"* (the `NoAI` tag): Reallusion's "Nia" and Groomchenko's "Seo - Editable MetaHuman Character" (`mhc_seo.mhpkg`). Epic's MetaHuman terms do not clear Seo, because the UE EULA does not cover Fab assets. Builds therefore place Epic's UE mannequin, a faceless placeholder, and stage Seo or Nia only with `-Resident MetaHuman` / `-Resident Nia`. Three prop slots whose Sketchfab models are NoAI-tagged now take only CI-authored GLBs. **Open:** a resident with a face that is licensed for AI use, such as a MetaHuman made in-house. The licensing record is [`NOTICE.md`](../NOTICE.md), [`CREDITS.md`](../CREDITS.md) and [`THIRD_PARTY.md`](../THIRD_PARTY.md); the citations are in the root README's *Licensing* section |
 | **The repo README is stale** | The root `README.md` still describes a UE 5.8 MetaHuman `DefaultCompanion`, a `Source/MetaHumanLocalLLM/` module (the code lives in `Plugins/CICompanion/`), 62 tests, amplitude-driven lip-sync, and an **NVIDIA GPU requirement**. None of that is true of the shipped system |

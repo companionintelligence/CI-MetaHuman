@@ -18,12 +18,16 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "Voice/VisemePlanner.h"
+#include "UI/SCompanionAiNotice.h"
 #include "UI/SCompanionHUD.h"
 #include "UI/SCompanionSettingsPanel.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
 #include "Widgets/SWeakWidget.h"
 #include "UObject/Class.h"
+#include "Async/Async.h"
+#include "PixelStreaming2Delegates.h"
+#include "Misc/CommandLine.h"
 
 
 
@@ -64,6 +68,37 @@ void UCompanionRuntimeSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	Companion->OnCompanionSpoke.AddDynamic(this, &UCompanionRuntimeSubsystem::HandleCompanionSpoke);
 	// Without this the HUD has no way to learn a turn FAILED, so it holds "thinking..." forever.
 	Companion->OnCompanionError.AddDynamic(this, &UCompanionRuntimeSubsystem::HandleCompanionError);
+
+	// A new viewer must not inherit the last one's conversation. See ResetForNextViewer.
+	//
+	// A lambda holding a WEAK pointer rather than AddUObject: this is a thread-safe multicast
+	// delegate, and 5.5's streamer broadcasts it from its own thread (5.8 marshals it to the game
+	// thread first). Off the game thread nothing here may touch a UObject, so the call is re-queued
+	// onto the game thread and the pointer is only resolved there.
+	if (UPixelStreaming2Delegates* StreamDelegates = UPixelStreaming2Delegates::Get())
+	{
+		ViewersLeftHandle = StreamDelegates->OnAllConnectionsClosedNative.AddLambda(
+			[WeakThis = TWeakObjectPtr<UCompanionRuntimeSubsystem>(this)](FString StreamerId)
+			{
+				auto Reset = [WeakThis, StreamerId]()
+				{
+					if (UCompanionRuntimeSubsystem* Self = WeakThis.Get())
+					{
+						UE_LOG(LogCompanionRuntime, Log,
+							TEXT("Last Pixel Streaming viewer left (streamer '%s'); starting the next session fresh."), *StreamerId);
+						Self->ResetForNextViewer();
+					}
+				};
+				if (IsInGameThread())
+				{
+					Reset();
+				}
+				else
+				{
+					AsyncTask(ENamedThreads::GameThread, MoveTemp(Reset));
+				}
+			});
+	}
 
 	// Voice is opt-in on configuration alone: with no Kokoro URL the mouth still moves from planned
 	// text, so a missing speech service degrades to a silent talker rather than a dead face.
@@ -121,6 +156,7 @@ void UCompanionRuntimeSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			TEXT("Phoneme alignment DISABLED (no KOKORO_ALIGNER_URL): lip-sync will use a spelling ESTIMATE."));
 	}
 
+	CreateAiNotice();
 	CreateHud();
 
 	UE_LOG(LogCompanionRuntime, Log, TEXT("Companion spawned and bound (backend=%s model=%s)."),
@@ -148,6 +184,25 @@ void UCompanionRuntimeSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			SubmitUserText(Greeting);
 		}), 5.0f, false);
 	}
+}
+
+void UCompanionRuntimeSubsystem::CreateAiNotice()
+{
+	// Not gated on MHLLM_HUD: a build without the chat box still talks, and still has to say what she
+	// is. Built even with no viewport to show it in (a headless run), so the specs can see it exists.
+	AiNotice = SNew(SCompanionAiNotice);
+	if (!GEngine || !GEngine->GameViewport)
+	{
+		return;
+	}
+	AiNoticeSlot = SNew(SWeakWidget).PossiblyNullContent(AiNotice.ToSharedRef());
+	// Above the HUD (10000) and the console (10001).
+	GEngine->GameViewport->AddViewportWidgetContent(AiNoticeSlot.ToSharedRef(), 10002);
+}
+
+FString UCompanionRuntimeSubsystem::GetAiNoticeText() const
+{
+	return AiNotice.IsValid() ? AiNotice->GetDisplayedText() : FString();
 }
 
 void UCompanionRuntimeSubsystem::CreateHud()
@@ -184,7 +239,29 @@ void UCompanionRuntimeSubsystem::CreateHud()
 	Initial.TtsVoice = CICompanionEnv::Get(TEXT("KOKORO_VOICE"), Initial.TtsVoice);
 	Initial.TtsModel = CICompanionEnv::Get(TEXT("KOKORO_MODEL"), Initial.TtsModel);
 	Initial.LlmModel = CICompanionEnv::Get(TEXT("OLLAMA_MODEL"), Initial.LlmModel);
-	Initial.FaceProfile = CICompanionEnv::Get(TEXT("MHLLM_FACE_PROFILE"), Initial.FaceProfile);
+	// The SAME resolution the face driver uses -- MHLLM_FACE_PROFILE, then the resident's
+	// FaceProfile= tag, then CC -- so the console opens on the profile actually driving the face.
+	// Seeding it from the env var alone (default "CC") was harmless while every resident was the CC
+	// rig Nia. With the MetaHuman resident it would show CC while the face ran ARKit, and the first
+	// unrelated console change (a voice, say) would re-apply CC through ApplySettings and silently
+	// swap the face onto curve names its rig does not have.
+	{
+		const AActor* Resident = nullptr;
+		if (const UCompanionFaceComponent* BoundFace = ResolveFace())
+		{
+			Resident = BoundFace->GetOwner();
+		}
+		else if (UWorld* World = GetWorld())
+		{
+			// The face subsystem may not have run its BeginPlay yet: world subsystems are not
+			// ordered. FindResident is the same const query it will make, so ask it directly.
+			if (const UCompanionFaceSubsystem* FaceSubsystem = World->GetSubsystem<UCompanionFaceSubsystem>())
+			{
+				Resident = FaceSubsystem->FindResident(*World);
+			}
+		}
+		Initial.FaceProfile = UCompanionFaceSubsystem::ResolveProfileName(Resident);
+	}
 	Initial.bVoiceEnabled = !CICompanionEnv::Get(TEXT("KOKORO_SERVER_URL"), FString()).IsEmpty();
 	// Seeded from the SAME env var UCompanionFaceSubsystem reads, because otherwise the two
 	// disagree and this one wins. The face subsystem starts the self-test on MHLLM_FACE_SELFTEST=1
@@ -218,7 +295,7 @@ void UCompanionRuntimeSubsystem::CreateHud()
 		UE_LOG(LogCompanionRuntime, Log, TEXT("Console opened by MHLLM_CONSOLE=1."));
 	}
 
-	Hud->SetStatusText(TEXT("Type to Eliza and press Enter"));
+	Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
 	UE_LOG(LogCompanionRuntime, Log, TEXT("Chat box + console attached to viewport. Settings: %s"),
 		*Initial.ToCompactString());
 
@@ -366,6 +443,14 @@ void UCompanionRuntimeSubsystem::HandleHudTextSubmitted(const FString& Text)
 	if (Trimmed.Equals(TEXT("/console"), ESearchCase::IgnoreCase)
 		|| Trimmed.Equals(TEXT("/settings"), ESearchCase::IgnoreCase))
 	{
+		// The OPERATOR console: over a stream every visitor types into this box, so there it opens
+		// only with MHLLM_CONSOLE_COMMAND=1 (or MHLLM_CONSOLE=1 at startup). A native window or a
+		// kiosk has its operator at the keyboard and keeps the command.
+		if (!ConsoleCommandAllowed())
+		{
+			UE_LOG(LogCompanionRuntime, Log, TEXT("Console command ignored: this process streams to visitors (MHLLM_CONSOLE_COMMAND=1 enables it)."));
+			return;
+		}
 		if (SettingsPanel.IsValid())
 		{
 			const bool bNowVisible = !SettingsPanel->IsPanelVisible();
@@ -373,7 +458,7 @@ void UCompanionRuntimeSubsystem::HandleHudTextSubmitted(const FString& Text)
 			if (Hud.IsValid())
 			{
 				Hud->SetStatusText(bNowVisible ? TEXT("console open — /console to close")
-				                               : TEXT("Type to Eliza and press Enter"));
+				                               : SCompanionAiNotice::ChatPrompt);
 			}
 			UE_LOG(LogCompanionRuntime, Log, TEXT("Console toggled -> %s"),
 				bNowVisible ? TEXT("open") : TEXT("closed"));
@@ -381,26 +466,52 @@ void UCompanionRuntimeSubsystem::HandleHudTextSubmitted(const FString& Text)
 		return;
 	}
 
-	AnnounceUserTurn(Text);
-	SubmitUserText(Text);
+	if (AnnounceUserTurn(Text))
+	{
+		SubmitUserText(Text);
+	}
 }
 
-void UCompanionRuntimeSubsystem::AnnounceUserTurn(const FString& Text)
+bool UCompanionRuntimeSubsystem::ConsoleCommandAllowed(TFunctionRef<FString(const TCHAR*)> Lookup, const TCHAR* CommandLine)
+{
+	const FString Explicit = Lookup(TEXT("MHLLM_CONSOLE_COMMAND")).TrimStartAndEnd();
+	if (!Explicit.IsEmpty())
+	{
+		return Explicit == TEXT("1") || Explicit.Equals(TEXT("true"), ESearchCase::IgnoreCase)
+			|| Explicit.Equals(TEXT("yes"), ESearchCase::IgnoreCase) || Explicit.Equals(TEXT("on"), ESearchCase::IgnoreCase);
+	}
+	// Unset: the visitors of a streamed process never get it; an operator at the machine does.
+	return UCompanionStageDirector::ResolveTrigger(Lookup, CommandLine) != EStageTrigger::Viewer;
+}
+
+bool UCompanionRuntimeSubsystem::ConsoleCommandAllowed() const
+{
+	auto Env = [](const TCHAR* Name) { return FPlatformMisc::GetEnvironmentVariable(Name); };
+	return ConsoleCommandAllowed(Env, FCommandLine::Get());
+}
+
+bool UCompanionRuntimeSubsystem::AnnounceUserTurn(const FString& Text)
 {
 	if (Hud.IsValid())
 	{
 		Hud->AppendChatEntry(TEXT("You"), Text);
 		Hud->SetStatusText(TEXT("thinking..."));
 	}
-	// A user turn must cut the scripted opening short: making someone wait out a camera move
-	// after they have spoken is the rudest thing an assistant can do.
+	// The stage decides what a turn does to the opening (design 3.2): during the move it cuts to
+	// HOME and drops the pending lines, because making someone wait out a camera move after they
+	// have spoken is the rudest thing an assistant can do; typed in the lobby, it starts the session
+	// and the stage HOLDS it, to be answered when the move lands.
 	if (UWorld* World = GetWorld())
 	{
 		if (UCompanionStageDirector* Stage = World->GetSubsystem<UCompanionStageDirector>())
 		{
-			Stage->SkipToLive();
+			if (Stage->OnVisitorTurn(Text))
+			{
+				return false;
+			}
 		}
 	}
+	return true;
 }
 
 bool UCompanionRuntimeSubsystem::SubmitTranscribedText(const FString& Text)
@@ -432,7 +543,10 @@ bool UCompanionRuntimeSubsystem::SubmitTranscribedText(const FString& Text)
 	}
 
 	UE_LOG(LogCompanionRuntime, Log, TEXT("Transcribed turn (%d chars): %s"), Trimmed.Len(), *Trimmed.Left(160));
-	AnnounceUserTurn(Trimmed);
+	if (!AnnounceUserTurn(Trimmed))
+	{
+		return true;	// held by the stage; answered when the opening lands
+	}
 	return SubmitUserText(Trimmed);
 }
 
@@ -462,11 +576,40 @@ bool UCompanionRuntimeSubsystem::SubmitUserText(const FString& Text)
 	}
 
 	Companion->SubmitUserText(Text);
+	bAwaitingReply = true;
 	return true;
+}
+
+ECompanionPresence UCompanionRuntimeSubsystem::GetPresence() const
+{
+	if (bAudioReady && PendingAudioSeconds > 0.0f && FPlatformTime::Seconds() - AudioStartRealTime < PendingAudioSeconds)
+	{
+		return ECompanionPresence::Speaking;
+	}
+	if (bAwaitingReply)
+	{
+		return ECompanionPresence::Thinking;
+	}
+	if (Hud.IsValid() && !Hud->GetInputText().TrimStartAndEnd().IsEmpty())
+	{
+		return ECompanionPresence::Listening;
+	}
+	return ECompanionPresence::Idle;
 }
 
 void UCompanionRuntimeSubsystem::Deinitialize()
 {
+	// The delegates object is a rooted singleton that outlives this world. Get() cannot create one
+	// here: a valid handle means it already existed.
+	if (ViewersLeftHandle.IsValid())
+	{
+		if (UPixelStreaming2Delegates* StreamDelegates = UPixelStreaming2Delegates::Get())
+		{
+			StreamDelegates->OnAllConnectionsClosedNative.Remove(ViewersLeftHandle);
+		}
+		ViewersLeftHandle.Reset();
+	}
+
 	if (UWorld* World = GetWorld())
 	{
 		FTimerManager& Timers = World->GetTimerManager();
@@ -486,7 +629,13 @@ void UCompanionRuntimeSubsystem::Deinitialize()
 		{
 			GEngine->GameViewport->RemoveViewportWidgetContent(SettingsPanelSlot.ToSharedRef());
 		}
+		if (AiNoticeSlot.IsValid())
+		{
+			GEngine->GameViewport->RemoveViewportWidgetContent(AiNoticeSlot.ToSharedRef());
+		}
 	}
+	AiNoticeSlot.Reset();
+	AiNotice.Reset();
 	HudSlot.Reset();
 	SettingsPanelSlot.Reset();
 	Hud.Reset();
@@ -497,6 +646,7 @@ void UCompanionRuntimeSubsystem::Deinitialize()
 
 void UCompanionRuntimeSubsystem::HandleCompanionError(const FString& Message)
 {
+	bAwaitingReply = false;
 	UE_LOG(LogCompanionRuntime, Warning, TEXT("Conversation error surfaced to the HUD: %s"), *Message);
 
 	if (Hud.IsValid())
@@ -554,6 +704,37 @@ void UCompanionRuntimeSubsystem::CancelUtterance()
 	bMouthDriven = true;
 }
 
+void UCompanionRuntimeSubsystem::ResetForNextViewer()
+{
+	bAwaitingReply = false;
+	// The mouth, the alignment in flight and the grace timer: the reply being spoken is for nobody.
+	CancelUtterance();
+
+	// The conversation itself: the request in flight, the voice, any listening (discarded, not
+	// transcribed) and the history, which goes back to the system prompt alone.
+	if (Companion)
+	{
+		Companion->ResetConversation();
+	}
+
+	if (UCompanionFaceComponent* Face = ResolveFace())
+	{
+		Face->SetGazeMode(FCompanionGazeState::EGazeMode::Contact);
+		Face->ReleaseEmotion(0.0f);
+	}
+
+	// What the next viewer would SEE of the last session: the chat log, a lit mic and a stale status.
+	if (Hud.IsValid())
+	{
+		Hud->ClearChatLog();
+		Hud->SetMicListening(false);
+		Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
+	}
+
+	UE_LOG(LogCompanionRuntime, Log, TEXT("Session reset for the next viewer: conversation history cleared%s."),
+		GetDefault<UMetaHumanLLMSettings>()->bPersistConversation ? TEXT(" (saved transcript too, MHLLM_MEMORY=1)") : TEXT(""));
+}
+
 void UCompanionRuntimeSubsystem::HandleMicToggled(bool bListening)
 {
 	if (!Companion)
@@ -572,7 +753,7 @@ void UCompanionRuntimeSubsystem::HandleMicToggled(bool bListening)
 		Companion->StopListening();
 		if (Hud.IsValid())
 		{
-			Hud->SetStatusText(TEXT("Type to Eliza and press Enter"));
+			Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
 		}
 		// The transcript arrives asynchronously and enters at SubmitUserText, which is where the
 		// thinking aversion is armed. Nothing to do for gaze here.
@@ -726,6 +907,15 @@ void UCompanionRuntimeSubsystem::HandleSpeechAudioReady(const FString& Text, flo
 	PendingAudioSeconds = DurationSeconds;
 	AudioStartRealTime = FPlatformTime::Seconds();
 	bAudioReady = true;
+
+	// The stage frames long replies tighter (the CLOSE punch-in) from the moment they are heard.
+	if (UWorld* World = GetWorld())
+	{
+		if (UCompanionStageDirector* Stage = World->GetSubsystem<UCompanionStageDirector>())
+		{
+			Stage->OnReplyAudioStarted(Text, DurationSeconds);
+		}
+	}
 
 	DriveOrWaitForAlignment();
 }
@@ -889,12 +1079,13 @@ void UCompanionRuntimeSubsystem::DriveMouthFromBestSource()
 
 void UCompanionRuntimeSubsystem::HandleCompanionSpoke(const FString& Text)
 {
+	bAwaitingReply = false;
 	UE_LOG(LogCompanionRuntime, Log, TEXT("Companion replied (%d chars): %s"), Text.Len(), *Text.Left(160));
 
 	if (Hud.IsValid())
 	{
 		Hud->AppendChatEntry(TEXT("Eliza"), Text);
-		Hud->SetStatusText(TEXT("Type to Eliza and press Enter"));
+		Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
 	}
 
 	// Safety net for the adoption above: this handler runs from the broadcast the character fires

@@ -33,7 +33,7 @@ configure against.
 | Service      | Image                                                       | Role |
 |--------------|-------------------------------------------------------------|------|
 | `project`    | built from `Deployment/Dockerfile`                          | The packaged UE app; renders offscreen, streams, and talks to the chat endpoint |
-| `signalling` | `ghcr.io/epicgames/pixel-streaming-signalling-server`       | WebRTC signalling + player page |
+| `signalling` | `ci/pixelstreaming-signalling:ue5.8` (built locally) | UE 5.8 WebRTC signalling + patched player page |
 | `oidc-proxy` | `quay.io/oauth2-proxy/oauth2-proxy`                          | CI-portal OIDC login in front of the stream; the only reader of `.env.edge` |
 | `turnserver` | `coturn/coturn`                                             | WebRTC relay for NAT/firewall traversal |
 
@@ -43,8 +43,10 @@ ports 8090, 8888, and 8889 published only on `127.0.0.1`; oauth2-proxy is the on
 ## Prerequisites
 
 1. **Epic image access** — link your GitHub account to Epic Games and accept the UE EULA,
-   then `docker login ghcr.io`. Grants access to `ghcr.io/epicgames/unreal-engine:*` and the
-   signalling-server image.
+   then `docker login ghcr.io` for the Unreal Engine image. The signalling server is built from
+   Epic's public `PixelStreamingInfrastructure` source pinned in `.env.example`.
+   The NVIDIA runtime includes EGL/GLVND libraries for headless Vulkan. If you need to reuse an
+   older packaged image without recooking, add them with `Deployment/Dockerfile.vulkan-runtime`.
 2. **GPU host** — a Linux host that can render (Vulkan) and encode video. Two GPU paths:
    - **NVIDIA** — GPU with Vulkan and NVENC. Use the default `Dockerfile` +
      `docker-compose.nvidia.yml` and NVIDIA Container Toolkit CDI. The default stream codec is VP8:
@@ -116,6 +118,13 @@ Three things about that copy step that the commands themselves do not show:
 
 ## Build & run
 
+The `project` image cooks the **authored** set, which no Dockerfile can produce on its own: author
+it first and put the authored `Content/`, with the `AUTHOR_RESULT.txt` the authoring run writes
+beside the map, in the build context. Otherwise the build stops at its `CHECK_MAP` step, which also
+refuses a map authored before the current resident and prop rules, and Nia's or Seo's content
+unless asked for (`--build-arg RESIDENT=nia` or `metahuman`). See
+[`Docs/BUILD-AND-DEPLOY.md`](../Docs/BUILD-AND-DEPLOY.md) §2.2.
+
 ```bash
 # NVIDIA host:
 docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
@@ -146,8 +155,11 @@ follow [`core-2-runbook.md`](core-2-runbook.md) — it has the measured GPU/VAAP
 box prep, and a control-plane-only smoke test you can run before the cook finishes.
 
 On core-2, Tailscale Serve publishes the loopback proxy over HTTPS at
-`https://core-2.capybara-ulmer.ts.net:10000/`. The redirect URI registered with CI Portal is
-`https://core-2.capybara-ulmer.ts.net:10000/oauth2/callback`. The browser is sent to
+`https://<core-2's MagicDNS name>:10000/`. The name ends in `.ts.net`; `tailscale status` on core-2
+shows it, and it is not recorded in this public repository. The redirect URI registered with CI
+Portal is that origin plus `/oauth2/callback`, and `CI_PORTAL_REDIRECT_URL` in `.env` must match it
+exactly (`.env.example` carries the placeholder
+`https://stream-host.example.invalid:10000/oauth2/callback`). The browser is sent to
 `https://hub.ci.computer` to sign in; after login the Pixel Streaming player loads and connects
 to the running agent. Port `:8095` itself is loopback-only, and the stream's signalling HTTP port
 must not be opened around the proxy.
@@ -232,9 +244,9 @@ comments explain each case.
   `UNullTextToSpeech`, which is silent. Silence is invisible from the client — the WebRTC audio
   track still negotiates and goes live — so a connected player is no evidence of speech; the app
   logs a Warning naming both variables when neither is set. `WHISPER_SERVER_URL` likewise swaps
-  `UNullSpeechToText` for `UWhisperSpeechToText`. Note that `KOKORO_SERVER_URL` is **not** in the
-  interpolated ten above: set it in `.env`, or bring the stack up with `docker-compose.face.yml`,
-  which supplies it along with `KOKORO_VOICE`, the aligner URL and `WHISPER_MODEL`.
+  `UNullSpeechToText` for `UWhisperSpeechToText`. The base project now passes the optional
+  `KOKORO_SERVER_URL`, `KOKORO_MODEL`, `KOKORO_VOICE` and `KOKORO_ALIGNER_URL` values from `.env`;
+  `docker-compose.face.yml` supplies its face-stack defaults, including `WHISPER_MODEL`.
 - **OIDC** — handled entirely by `oidc-proxy`; the UE app needs no auth code. The proxy takes its
   client id, issuer and redirect URL from `.env` by interpolation and its two secrets from
   `.env.edge` by `env_file`. Restrict who can connect via `email_domains` / group claims in
@@ -253,11 +265,54 @@ comments explain each case.
   Tailscale Serve HTTPS port `:10000` to tailnet clients; it forwards to oauth2-proxy's loopback
   listener on `:8095`. TURN needs `3478` (TCP/UDP) and the UDP relay range `49152-65535` reachable
   within the tailnet.
+- **Connection logs.** coturn, the signalling server and the OIDC gate log viewers' network
+  addresses (the gate also the signed-in email address), and the privacy policy keeps such logs 14
+  days at most. `docker-compose.yml` gives those three services Docker's `local` log driver, so a
+  container's log goes when the container is recreated, together with the signalling server's own
+  `server-YYYY-MM-DD.log` files, which live inside it. The driver applies to containers created
+  after the change, so recreate them once (`docker compose up -d --force-recreate`). Then
+  `systemd/ci-metahuman-log-purge@.timer` recreates the three every Monday at 04:00, which keeps
+  every line under a week old. Install it once on the host that runs them, from this directory:
+
+  ```bash
+  # rootful Docker
+  sudo cp systemd/ci-metahuman-log-purge@.* /etc/systemd/system/ && sudo systemctl daemon-reload
+  sudo systemctl enable --now "ci-metahuman-log-purge@$(systemd-escape --path "$PWD").timer"
+  # rootless Docker: user units, and lingering so that they run while nobody is logged in
+  mkdir -p ~/.config/systemd/user && cp systemd/ci-metahuman-log-purge@.* ~/.config/systemd/user/
+  systemctl --user daemon-reload && loginctl enable-linger "$USER"
+  systemctl --user enable --now "ci-metahuman-log-purge@$(systemd-escape --path "$PWD").timer"
+  ```
+
+  Check that `docker inspect -f '{{.HostConfig.LogConfig.Type}}'` prints `local` for the three
+  containers, that `systemctl list-timers` (with `--user` for rootless) shows the next run, and,
+  after a run, that `docker ps` shows the three created at that time. Logs kept outside these
+  containers are the host's: if `journalctl -u tailscaled` holds per-request viewer details, set
+  journald's `MaxRetentionSec=13day` and `MaxFileSec=1day`. Both: journald never deletes the file
+  it is writing to, which collects up to `MaxFileSec` of lines (a month by default) before it is
+  archived, and it deletes an archived file once its oldest line is past `MaxRetentionSec`. So the
+  retention alone keeps some lines about a month; with daily files none outlives 14 days. They
+  apply to the whole host journal:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/journald.conf.d
+  printf '[Journal]\nMaxRetentionSec=13day\nMaxFileSec=1day\n' \
+    | sudo tee /etc/systemd/journald.conf.d/ci-metahuman-retention.conf
+  sudo systemctl restart systemd-journald
+  ```
+- **The AI notice.** The resident introduces herself with a human name, so the stream says what she
+  is (EU AI Act Art. 50(1)): a line in the frame from its first frame (`SCompanionAiNotice`), the
+  same words on the player page with a Privacy link (`patch_pixelstreaming_player.py`, built into
+  the signalling image), "an AI" in the chat box's idle status, and the face stack's opening line.
+  The link defaults to the policy that covers the hosted preview; an operator whose deployment has
+  its own policy builds the signalling image with `--build-arg PRIVACY_POLICY_URL=https://...`.
+  In fullscreen only the in-frame notice shows: Epic's fullscreen button enlarges the player (the
+  video itself on an iPad), and the page's notice and Credits link are outside it.
 - **Pixel Streaming 2** is the plugin enabled in the `.uproject`
   (`-PixelStreamingUrl=ws://127.0.0.1:8888`). For the legacy Pixel Streaming plugin, substitute
   `-PixelStreamingIP`/`-PixelStreamingPort`.
-- **Encoder and player codec must match.** The mounted `pixelstreaming/player.html` selects VP8 unless
-  the URL explicitly sets `PreferredCodec`; the NVIDIA and AMD previews use VP8 when H.264 hardware
+- **Encoder and player codec must match.** The pinned signalling image build patches the upstream
+  frontend to select VP8 unless the URL explicitly sets `PreferredCodec`; the NVIDIA and AMD previews use VP8 when H.264 hardware
   encoder initialization is unavailable. This avoids the misleading state where WebRTC connects
   and audio flows, but the browser waits forever for video.
 - **Runtime validation.** On 2026-11-02 the Linux build and cook completed on core-2; the UE 5.8
