@@ -430,6 +430,29 @@ void FCompanionGazeSpec::Define()
 			return Face;
 		};
 
+		It("keeps a blink and gaze intact when the mouth clears mid-frame", [this, MakeFace]()
+		{
+			UCompanionFaceComponent* Face = MakeFace();
+			Face->SetBlinkEnabled(true);
+			Face->SetGazeSeed(123);
+			Face->SetGazeMode(FCompanionGazeState::EGazeMode::Thinking);
+			Face->StartSelfTest(0.25f);
+			// First blink starts at 3s. Sample 12ms into the 48ms closing phase.
+			const auto Frame = Face->ComposeFrame(3.012f);
+			const auto Quiet = Face->ComposeWithoutSpeech();
+			const FName Lid = Face->GetProfile().BlinkCurves[0];
+			TestTrue(TEXT("onset preserves the fractional frame"),
+				FMath::IsNearlyEqual(Frame.FindRef(Lid), 0.15625f, 0.001f));
+			TestEqual(TEXT("clear keeps the lid"), Quiet.FindRef(Lid), Frame.FindRef(Lid));
+			for (const FName& Eye : Face->GetProfile().GazeCurves)
+			{
+				TestEqual(TEXT("clear keeps gaze"), Quiet.FindRef(Eye), Frame.FindRef(Eye));
+			}
+			TestTrue(TEXT("clear omits the diagnostic mouth"), Quiet.Num() < Frame.Num());
+			TestTrue(TEXT("the lid reaches full closure"), Face->ComposeFrame(0.036f).FindRef(Lid) > 0.999f);
+			TestEqual(TEXT("the lid reopens"), Face->ComposeFrame(0.073f).FindRef(Lid), 0.0f);
+		});
+
 		It("puts eye curves on the face while idle", [this, MakeFace]()
 		{
 			// The whole point: with nothing being said and no expression held, the eyes still move.

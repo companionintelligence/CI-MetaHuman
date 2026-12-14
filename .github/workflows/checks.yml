@@ -55,6 +55,9 @@ jobs:
           --select E9,F --ignore F401 --output-format github
           Deployment Scripts
 
+      - name: Check the isolated Linux staging tree
+        run: python Scripts/test_stage_runtime.py
+
       - name: Byte-compile every script
         run: python -m compileall -q Deployment Scripts
 
