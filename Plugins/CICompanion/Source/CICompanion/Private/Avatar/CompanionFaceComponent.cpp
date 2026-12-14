@@ -344,9 +344,14 @@ void UCompanionFaceComponent::ClearFace()
 	// and the emotional bias is not part of that — it outlives any one utterance by design. Wiping
 	// it here would make every StopSpeaking() punch a one-frame hole in her expression. Anything
 	// that genuinely wants a blank face calls ResetEmotion() as well.
+	ApplyCurves(ComposeWithoutSpeech());
+}
+
+TMap<FName, float> UCompanionFaceComponent::ComposeWithoutSpeech() const
+{
 	TMap<FName, float> Curves;
-	Emotion.AccumulateInto(Profile, Curves);
-	ApplyCurves(Curves);
+	AddExpressionAndEyes(Curves);
+	return Curves;
 }
 
 void UCompanionFaceComponent::StartSelfTest(float SecondsPerViseme)
@@ -371,7 +376,7 @@ TMap<FName, float> UCompanionFaceComponent::ComposeFrame(float DeltaTime)
 
 	// Blink is involuntary and composites over whatever the mouth is doing, so it is computed
 	// every frame regardless of speech or self-test state.
-	const float Blink = TickBlink(DeltaTime);
+	TickBlink(DeltaTime);
 
 	// So is emotion, and for the same reason — but on its own clock. It is advanced BEFORE the
 	// speech branch and unconditionally, because an expression is not owned by an utterance: it
@@ -463,6 +468,14 @@ TMap<FName, float> UCompanionFaceComponent::ComposeFrame(float DeltaTime)
 		}
 	}
 
+	Gaze.Advance(DeltaTime);
+	AddExpressionAndEyes(Curves);
+	return Curves;
+}
+
+void UCompanionFaceComponent::AddExpressionAndEyes(TMap<FName, float>& Curves) const
+{
+	const float Blink = BlinkWeight();
 	// LAYER 2: the eyelids, over whatever the mouth is doing.
 	//
 	// ADDITIVE, like every other layer. This was an overwriting Add() and happened to be correct
@@ -484,7 +497,6 @@ TMap<FName, float> UCompanionFaceComponent::ComposeFrame(float DeltaTime)
 	// Ordering against the other layers is not load-bearing here — the profile keeps the eight look
 	// curves disjoint from every viseme, blink and emotion curve, so nothing can clobber anything.
 	// It sits with blink because both are involuntary and neither is chosen by the sentence.
-	Gaze.Advance(DeltaTime);
 	if (bGazeEnabled)
 	{
 		Gaze.AccumulateInto(Profile, Curves);
@@ -522,8 +534,6 @@ TMap<FName, float> UCompanionFaceComponent::ComposeFrame(float DeltaTime)
 			}
 		}
 	}
-
-	return Curves;
 }
 
 void UCompanionFaceComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -659,38 +669,43 @@ void UCompanionFaceComponent::SetBlinkEnabled(bool bEnabled)
 	}
 }
 
-float UCompanionFaceComponent::TickBlink(float DeltaTime)
+float UCompanionFaceComponent::BlinkWeight() const
 {
-	if (!bBlinkEnabled || Profile.BlinkCurves.Num() == 0)
+	if (!bBlinkEnabled || BlinkProgress < 0.0f || Profile.BlinkCurves.IsEmpty())
 	{
 		return 0.0f;
 	}
-
-	// Mid-blink: a fast close and a slightly slower open, roughly 120ms end to end. Symmetric
-	// linear motion looks mechanical, so the two halves differ.
-	if (BlinkProgress >= 0.0f)
-	{
-		constexpr float BlinkSeconds = 0.12f;
-		BlinkProgress += DeltaTime / BlinkSeconds;
-		if (BlinkProgress >= 1.0f)
-		{
-			BlinkProgress = -1.0f;
-			return 0.0f;
-		}
-		return BlinkProgress < 0.4f
-			? FMath::Clamp(BlinkProgress / 0.4f, 0.0f, 1.0f)			// closing
-			: FMath::Clamp(1.0f - ((BlinkProgress - 0.4f) / 0.6f), 0.0f, 1.0f);	// opening
-	}
-
-	// Between blinks. Humans blink irregularly every 2-6s; a fixed interval is immediately
-	// legible as a machine, so the next gap is randomised each time.
-	BlinkTimer += DeltaTime;
-	if (BlinkTimer >= NextBlinkIn)
-	{
-		BlinkTimer = 0.0f;
-		NextBlinkIn = FMath::FRandRange(2.0f, 6.0f);
-		BlinkProgress = 0.0f;
-	}
-	return 0.0f;
+	// Ease into full closure and slow down again as the lid reopens.
+	const float T = BlinkProgress < 0.4f ? BlinkProgress / 0.4f : (1.0f - BlinkProgress) / 0.6f;
+	return FMath::SmoothStep(0.0f, 1.0f, T);
 }
 
+void UCompanionFaceComponent::TickBlink(float DeltaTime)
+{
+	if (!bBlinkEnabled || Profile.BlinkCurves.IsEmpty() || DeltaTime <= 0.0f)
+	{
+		return;
+	}
+
+	constexpr float BlinkSeconds = 0.12f;
+	if (BlinkProgress < 0.0f)
+	{
+		BlinkTimer += DeltaTime;
+		if (BlinkTimer < NextBlinkIn)
+		{
+			return;
+		}
+		// A frame can straddle the onset. Keep the fraction spent closing the lid.
+		BlinkProgress = (BlinkTimer - NextBlinkIn) / BlinkSeconds;
+		BlinkTimer = 0.0f;
+		NextBlinkIn = FMath::FRandRange(2.0f, 6.0f);
+	}
+	else
+	{
+		BlinkProgress += DeltaTime / BlinkSeconds;
+	}
+	if (BlinkProgress >= 1.0f)
+	{
+		BlinkProgress = -1.0f;
+	}
+}

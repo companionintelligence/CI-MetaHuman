@@ -88,6 +88,8 @@ The deployment target is an **AMD/ROCm** host. It does **not** require an NVIDIA
 | `Website/` | Static explainer for [`metahuman.ci.computer`](https://metahuman.ci.computer/) |
 | `Scripts/` | Build, test and E2E runners |
 
+For Linux, see [isolated runtime builds and automation](Docs/LINUX-RUNTIME.md).
+
 ## Build and test (Windows)
 
 The Vibe editor integrations and native Unreal MCP setup are documented in

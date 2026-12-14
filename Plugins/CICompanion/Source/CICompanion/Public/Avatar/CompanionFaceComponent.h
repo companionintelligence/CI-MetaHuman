@@ -188,6 +188,9 @@ public:
 	// exercised headlessly in CI rather than only by looking at a cooked build.
 	TMap<FName, float> ComposeFrame(float DeltaTime);
 
+	// Snapshot for ClearFace. Preserve the eyelids, gaze and expression without advancing time.
+	TMap<FName, float> ComposeWithoutSpeech() const;
+
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 protected:
@@ -200,7 +203,9 @@ private:
 	void ResolveCurvesAgainstMesh();
 
 	// Advances the blink clock and returns the current eyelid closure, 0..1.
-	float TickBlink(float DeltaTime);
+	void TickBlink(float DeltaTime);
+	float BlinkWeight() const;
+	void AddExpressionAndEyes(TMap<FName, float>& Curves) const;
 
 	// Tears down the speech state WITHOUT touching the mesh, and starts the emotion decay. Split
 	// out of StopSpeaking so the end-of-track case inside ComposeFrame does not write the face
