@@ -53,7 +53,7 @@ concurrency:
 jobs:
   windows:
     name: Automation specs and Win64 package
-    if: vars.UNREAL_SELF_HOSTED == 'enabled' && github.repository == 'companionintelligence/CI-MetaHuman'
+    if: vars.UNREAL_SELF_HOSTED == 'enabled' && inputs.package_win64 && github.repository == 'companionintelligence/CI-MetaHuman'
     runs-on: [self-hosted, windows, x64, unreal]
     timeout-minutes: 240
     defaults:
