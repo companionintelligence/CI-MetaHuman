@@ -8,7 +8,7 @@
 # from core-2, though, so the 5.8 cook has to pull its base regardless. Using 5.8 for both steps
 # avoids fetching a second, roughly 85 GB engine base and removes a version split.
 #
-# WHICH RESIDENT: MHLLM_RESIDENT=mannequin (the default), eliza, metahuman or nia.
+# WHICH RESIDENT: MHLLM_RESIDENT=mannequin (the default), june, eliza, metahuman or nia.
 #   mannequin  Epic's UE mannequin from the engine's MoverTests plugin. Nothing is mounted for it:
 #              neither the Seo export nor Nia's content reaches the container, the cook tree or the
 #              image. The only resident whose licence clears an AI companion; a placeholder with no
@@ -25,10 +25,13 @@
 # The value is passed through to author_diorama.py, which refuses anything else.
 RESIDENT="$(printf '%s' "${MHLLM_RESIDENT:-mannequin}" | tr '[:upper:]' '[:lower:]')"
 case "$RESIDENT" in
-  mannequin|eliza|metahuman|nia) ;;
-  *) echo "MHLLM_RESIDENT must be 'mannequin', 'eliza', 'metahuman' or 'nia' (got '$RESIDENT')"; exit 2 ;;
+  mannequin|june|eliza|metahuman|nia) ;;
+  *) echo "MHLLM_RESIDENT must be 'mannequin', 'june', 'eliza', 'metahuman' or 'nia' (got '$RESIDENT')"; exit 2 ;;
 esac
 RESIDENT_MOUNTS=()
+if [ "$RESIDENT" = june ]; then
+  RESIDENT_MOUNTS+=(-v "${MHLLM_JUNE_DIR:-/home/ci/june-content}:/june:ro")
+fi
 if [ "$RESIDENT" = metahuman ] || [ "$RESIDENT" = nia ]; then
   RESIDENT_MOUNTS+=(-v /home/ci/mh-seo:/mh:ro)
 fi

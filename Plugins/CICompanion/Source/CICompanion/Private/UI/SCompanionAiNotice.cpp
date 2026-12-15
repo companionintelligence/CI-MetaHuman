@@ -23,7 +23,7 @@ void SCompanionAiNotice::Construct(const FArguments& InArgs)
 			SAssignNew(NoticeTextBlock, STextBlock)
 			.Font(CIBrand::SpeakerFont())
 			.ColorAndOpacity(FSlateColor(CIBrand::SecondaryFg()))
-			.Text(FText::FromString(NoticeText))
+			.Text(FText::FromString(Disclosure()))
 		]
 	];
 }

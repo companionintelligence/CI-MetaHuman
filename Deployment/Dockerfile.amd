@@ -128,11 +128,12 @@ refuse() {
 }
 lines() { tr -d '\r' < "$result"; }
 case "$resident" in
+    june)      placed="resident: JUNE placed" ;;
     mannequin) placed="resident: MANNEQUIN placed" ;;
     eliza)     placed="resident: ELIZA placed" ;;
     metahuman) placed="resident: METAHUMAN placed" ;;
     nia)       placed="resident: NIA placed" ;;
-    *) refuse "RESIDENT=$resident is not one of mannequin (the default), eliza, metahuman or nia." ;;
+    *) refuse "RESIDENT=$resident is not one of mannequin (the default), june, eliza, metahuman or nia." ;;
 esac
 # Eliza's content is staged from private storage, never committed, and carries her manifest. It is
 # cooked only when asked for: a stale Content/Eliza must not ride into another resident's image. The
@@ -170,6 +171,12 @@ if [ -d Content/CC_ControlRig_Nia ] && [ "$resident" != nia ]; then
     refuse "Content/CC_ControlRig_Nia is in the build context of a $resident build." \
         "It is Reallusion's \"Nia\", Fab content tagged NoAI (NOTICE.md), and a stale tree is how she would" \
         "ride into an image nobody asked her into. Remove it, or ask for her: --build-arg RESIDENT=nia."
+fi
+if [ "$resident" = june ]; then
+    [ -d Content/June ] || refuse "June requires the imported Rocketbox content."
+    [ ! -d Content/Seo ] || refuse "June uses no Seo assets."
+elif [ -d Content/June ]; then
+    refuse "Remove June from builds for a different resident."
 fi
 if [ -d Content/Seo ] && [ "$resident" = mannequin ]; then
     refuse "Content/Seo is in the build context of a mannequin build." \

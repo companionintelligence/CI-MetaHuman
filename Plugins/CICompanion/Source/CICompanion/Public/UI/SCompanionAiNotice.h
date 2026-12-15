@@ -31,7 +31,19 @@ public:
 	// The chat box's idle status, which says it again where people type.
 	static constexpr const TCHAR* ChatPrompt = TEXT("Type to Eliza (an AI) and press Enter");
 
-	void Construct(const FArguments& InArgs);
+	// The default presentation remains the same for existing installations.
+    static bool IsJune()
+    {
+        return FPlatformMisc::GetEnvironmentVariable(TEXT("MHLLM_RESIDENT")).Equals(TEXT("june"), ESearchCase::IgnoreCase);
+    }
+    static const TCHAR* Speaker() { return IsJune() ? TEXT("June") : TEXT("Eliza"); }
+    static const TCHAR* Prompt() { return IsJune() ? TEXT("Type to June (an AI) and press Enter") : ChatPrompt; }
+    static const TCHAR* Disclosure()
+    {
+        return IsJune() ? TEXT("June is an AI. Her replies are generated and can be wrong.") : NoticeText;
+    }
+
+    void Construct(const FArguments& InArgs);
 
 	// The text on screen, for the specs.
 	FString GetDisplayedText() const;

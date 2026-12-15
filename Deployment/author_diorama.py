@@ -72,7 +72,7 @@ INPUT_DIRS = {"glb": GLB_DIR, "audio": AUDIO_DIR, "brand": BRAND_DIR, "gen": GEN
 # Anything else is refused rather than guessed: authoring a different resident than the one asked
 # for is the silent-wrong-artifact failure every gate in this pipeline exists to stop.
 RESIDENT  = os.environ.get("MHLLM_RESIDENT", "").strip().lower() or "mannequin"
-RESIDENTS = ("mannequin", "eliza", "metahuman", "nia")
+RESIDENTS = ("mannequin", "june", "eliza", "metahuman", "nia")
 
 # THE RESULT TRAVELS WITH THE CONTENT. Both Dockerfiles, and BuildNative.ps1 -SkipAuthoring, cook a
 # map this run is not there to vouch for, and the bytes of a .umap do not say who stands in it or
@@ -758,7 +758,10 @@ try:
         c.set_editor_property("mobility", MOVABLE)
         if l.get("units") == "cd":
             c.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
-        c.set_intensity(l["intensity"])
+        # The matte operator textures clip under the studio portrait rig.
+        # Keep the tape practicals and corridor lighting intact for the opening shot.
+        portrait = l.get("name") in ("key_hero_bay", "fill_floor_bounce", "rim_from_doorway")
+        c.set_intensity(l["intensity"] * (0.18 if RESIDENT == "june" and portrait else 1.0))
         if "radiusCm" in l:
             c.set_attenuation_radius(l["radiusCm"])
         if "srgb" in l:
@@ -818,6 +821,8 @@ try:
     # Re-derive it on a captured frame from the game (mean near 120/255, nothing above 240), never
     # in an editor viewport, which is neither GI-off nor governed by this volume.
     EXPOSURE_EV100 = float(META.get("exposureEV100", 9.4))
+    if RESIDENT == "june":
+        EXPOSURE_EV100 += 0.65
     ppv = spawn(unreal.PostProcessVolume, (0,0,0))
     ppv.set_editor_property("unbound", True)
     s = ppv.get_editor_property("settings")
@@ -1596,6 +1601,9 @@ try:
     def import_skel(fbx, dest):
         ui = unreal.FbxImportUI()
         ui.set_editor_property("import_mesh", True)
+        if RESIDENT == "june":
+            ui.set_editor_property("import_animations", True)
+            ui.set_editor_property("automated_import_should_detect_type", False)
         ui.set_editor_property("import_as_skeletal", True)
         ui.set_editor_property("import_materials", True)
         ui.set_editor_property("import_textures", False)
@@ -1921,6 +1929,69 @@ try:
         except Exception as e:
             w("resident: ELIZA INCOMPLETE (%s)" % e)
 
+    if RESIDENT == "june":
+        # A single freely distributable Rocketbox resident, separate from the private MetaHuman exports.
+        src = _dir("MHLLM_JUNE_DIR", "/june")
+        mesh = import_skel(os.path.join(src, "June.fbx"), "/Game/June")
+        if not mesh:
+            raise RuntimeError("June.fbx did not import as a skeletal mesh")
+        names = [str(m.get_name()) for m in mesh.get_editor_property("morph_targets")]
+        w("June: %d morphs, sample %s" % (len(names), names[:4]))
+        if not {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft"}.issubset(names):
+            raise RuntimeError("June face shape names do not match the ARKit profile")
+        actor = spawn(unreal.SkeletalMeshActor, RES_POS, yaw=RES_YAW)
+        actor.set_actor_label("June")
+        actor.set_editor_property("tags", ["CompanionFace", "FaceProfile=ARKit"])
+        comp = actor.skeletal_mesh_component
+        comp.set_skeletal_mesh(mesh)
+        for index, slot in enumerate(mesh.get_editor_property("materials")):
+            key = str(slot.get_editor_property("material_slot_name"))
+            w("June: slot " + key)
+            if key not in ("f007_head", "f007_opacity", "f007_body"):
+                raise RuntimeError("Unknown June material " + key)
+            task = unreal.AssetImportTask()
+            for prop, val in (("filename", os.path.join(src, key + ".png")),
+                              ("destination_path", "/Game/June/Albedo"), ("automated", True),
+                              ("save", True), ("replace_existing", True)):
+                task.set_editor_property(prop, val)
+            tools.import_asset_tasks([task])
+            tex = unreal.load_asset("/Game/June/Albedo/" + key)
+            if not tex:
+                raise RuntimeError("Missing June texture " + key)
+            mat = tools.create_asset("M_" + key, "/Game/June", unreal.Material, unreal.MaterialFactoryNew())
+            sample = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -260, 0)
+            sample.set_editor_property("texture", tex)
+            if not MEL.connect_material_property(sample, "RGB", unreal.MaterialProperty.MP_BASE_COLOR):
+                raise RuntimeError("Cannot connect June texture")
+            if key == "f007_opacity":
+                mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+                mat.set_editor_property("two_sided", True)
+                if not MEL.connect_material_property(sample, "A", unreal.MaterialProperty.MP_OPACITY_MASK):
+                    raise RuntimeError("June hair alpha disconnected")
+            # Compile the skin and morph variants into the cook. A static-only material renders grey.
+            for flag in ("used_with_skeletal_mesh", "used_with_morph_targets"):
+                mat.set_editor_property(flag, True)
+            MEL.recompile_material(mat)
+            unreal.EditorAssetLibrary.save_loaded_asset(mat)
+            comp.set_material(index, mat)
+            w("June: skinned material " + mat.get_name())
+        clips = [a for a in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path("/Game/June", recursive=True)
+                 if str(a.asset_class_path.asset_name) == "AnimSequence"]
+        if not clips:
+            raise RuntimeError("June breathing animation was not imported")
+        anim = unreal.load_asset(str(clips[0].package_name))
+        comp.set_editor_property("animation_mode", unreal.AnimationMode.ANIMATION_SINGLE_NODE)
+        ad = comp.get_editor_property("animation_data")
+        ad.set_editor_property("anim_to_play", anim)
+        ad.set_editor_property("saved_looping", True)
+        ad.set_editor_property("saved_playing", True)
+        comp.set_editor_property("animation_data", ad)
+        JUNE_EYE_Z = mesh.get_bounds().box_extent.z * 2.0 * 0.93
+        if not 130.0 < JUNE_EYE_Z < 195.0:
+            raise RuntimeError("June imported at the wrong scale: " + str(JUNE_EYE_Z))
+        w("resident: JUNE placed (Rocketbox, FaceProfile=ARKit, morphs=%d, idle=%s, eyeZ=%.1f)" %
+          (len(names), anim.get_name(), JUNE_EYE_Z))
+
     # ---------- the default resident (MHLLM_RESIDENT=mannequin): Epic's UE mannequin ----------
     # SKM_Manny and its MM_Idle loop ship inside the engine's MoverTests plugin (enabled in the
     # .uproject; its Water dependency is why DefaultEngine.ini carries WaterBodyCollision). That makes
@@ -1934,7 +2005,7 @@ try:
     # placed nothing, exactly as before; that fall-back still fails the requested resident's gate.
     MANNY_SK   = "/MoverTests/Characters/Mannequins/Meshes/SKM_Manny"
     MANNY_IDLE = "/MoverTests/Characters/Mannequins/Animations/Manny/MM_Idle"
-    if RESIDENT == "mannequin" or (placed_seo == 0 and not nia_placed and RESIDENT != "eliza"):
+    if RESIDENT == "mannequin" or (placed_seo == 0 and not nia_placed and RESIDENT not in ("eliza", "june")):
         skm = unreal.load_asset(MANNY_SK)
         if skm:
             a = spawn(unreal.SkeletalMeshActor, RES_POS, yaw=RES_YAW); a.set_actor_label("Resident")
@@ -2028,6 +2099,8 @@ try:
         raise RuntimeError("stage layout has no shot labelled StageCamera")
     EYE_Z = float(globals().get("ELIZA_EYE_Z", globals().get("NIA_EYE_Z", globals().get(
         "MANNY_EYE_Z", RES.get("eyeZFallback", 165.0)))))
+    if RESIDENT == "june":
+        EYE_Z = JUNE_EYE_Z
     ck = cam_shot["keys"][0]
     if "residentRelative" in ck:
         rr = ck["residentRelative"]
