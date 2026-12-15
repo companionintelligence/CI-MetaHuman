@@ -493,6 +493,7 @@ def load_layout(path):
             raise RuntimeError("stage layout %s: resident has no '%s'" % (path, key))
     return layout
 
+
 try:
     # Truncate both, so no line of an earlier run survives into this one. If the copy beside the map
     # cannot be written, fail here: an authored map without it is refused by every gate downstream.
@@ -525,6 +526,10 @@ try:
         if _here not in _sys.path:
             _sys.path.insert(0, _here)
         import stage_layout as _stage_ini
+        library = LAYOUT.get("tapeLibrary")
+        if library and RESIDENT == library["resident"]:
+            _stage_ini.dress_tape_library(BLOCKOUTS, library)
+            w("Tape library: %d blockouts after dressing" % len(BLOCKOUTS))
         _proj = str(unreal.Paths.project_dir()).replace("\\", "/").rstrip("/")
         _ini = os.path.join(_proj, "Config", "DefaultGame.ini")
         if os.path.isdir(os.path.join(_proj, "Plugins", "CICompanion")) and os.path.isfile(_ini):
@@ -533,6 +538,8 @@ try:
         else:
             w("stage ini: skipped (%s has no CICompanion plugin; the cook uses the committed Config/DefaultGame.ini)" % _proj)
     except ImportError:
+        if (LAYOUT.get("tapeLibrary") or {}).get("resident") == RESIDENT:
+            raise RuntimeError("The tape library requires stage_layout.py beside author_diorama.py")
         w("stage ini: skipped (stage_layout.py is not beside this script)")
 
     # Per-group tallies for the summary lines (meta.groupLog) and the self-checks at the end.
@@ -761,7 +768,7 @@ try:
         # The matte operator textures clip under the studio portrait rig.
         # Keep the tape practicals and corridor lighting intact for the opening shot.
         portrait = l.get("name") in ("key_hero_bay", "fill_floor_bounce", "rim_from_doorway")
-        c.set_intensity(l["intensity"] * (0.18 if RESIDENT == "june" and portrait else 1.0))
+        c.set_intensity(l["intensity"] * (0.067 if RESIDENT == "june" and portrait else 1.0))
         if "radiusCm" in l:
             c.set_attenuation_radius(l["radiusCm"])
         if "srgb" in l:
@@ -822,7 +829,7 @@ try:
     # in an editor viewport, which is neither GI-off nor governed by this volume.
     EXPOSURE_EV100 = float(META.get("exposureEV100", 9.4))
     if RESIDENT == "june":
-        EXPOSURE_EV100 += 0.65
+        EXPOSURE_EV100 += 0.86
     ppv = spawn(unreal.PostProcessVolume, (0,0,0))
     ppv.set_editor_property("unbound", True)
     s = ppv.get_editor_property("settings")
@@ -1963,6 +1970,12 @@ try:
             sample.set_editor_property("texture", tex)
             if not MEL.connect_material_property(sample, "RGB", unreal.MaterialProperty.MP_BASE_COLOR):
                 raise RuntimeError("Cannot connect June texture")
+            # Broad cloth highlights under the practicals. Keep the operator's
+            # cheeks and fringe a little smoother than the jacket.
+            rough = MEL.create_material_expression(mat, unreal.MaterialExpressionConstant, -260, 290)
+            rough.set_editor_property("r", 0.79 if key == "f007_body" else 0.63)
+            if not MEL.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS):
+                raise RuntimeError("Cannot connect June roughness")
             if key == "f007_opacity":
                 mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
                 mat.set_editor_property("two_sided", True)

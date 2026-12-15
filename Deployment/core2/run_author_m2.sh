@@ -46,7 +46,7 @@ fi
 
 echo "===== AUTHOR M2 $(date -u) resident=${RESIDENT} ====="
 docker run --rm --user root -e MHLLM_RESIDENT="$RESIDENT" -e MHLLM_ELIZA_VARIANT="${MHLLM_ELIZA_VARIANT:-}" \
-  -v /home/ci/authorproj:/proj -v /home/ci/stage-out:/out -v /home/ci/props-glb:/glb:ro "${RESIDENT_MOUNTS[@]}" -v /home/ci/cook-clean/Deployment/audio:/audio:ro -v /home/ci/cook-clean/Deployment/generated:/brand:ro \
+  -v /home/ci/authorproj:/proj -v /home/ci/stage-out:/out -v "${MHLLM_HOST_PROPS:-/home/ci/props-glb}:/glb:ro" "${RESIDENT_MOUNTS[@]}" -v /home/ci/cook-clean/Deployment/audio:/audio:ro -v /home/ci/cook-clean/Deployment/generated:/brand:ro \
   --entrypoint bash ghcr.io/epicgames/unreal-engine:dev-5.8 -c '
     rm -rf /out/Content /out/AUTHOR_RESULT.txt /out/author_m2.log
     chmod 777 /out
