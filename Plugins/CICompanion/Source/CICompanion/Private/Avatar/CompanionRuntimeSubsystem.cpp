@@ -295,7 +295,7 @@ void UCompanionRuntimeSubsystem::CreateHud()
 		UE_LOG(LogCompanionRuntime, Log, TEXT("Console opened by MHLLM_CONSOLE=1."));
 	}
 
-	Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
+	Hud->SetStatusText(SCompanionAiNotice::Prompt());
 	UE_LOG(LogCompanionRuntime, Log, TEXT("Chat box + console attached to viewport. Settings: %s"),
 		*Initial.ToCompactString());
 
@@ -458,7 +458,7 @@ void UCompanionRuntimeSubsystem::HandleHudTextSubmitted(const FString& Text)
 			if (Hud.IsValid())
 			{
 				Hud->SetStatusText(bNowVisible ? TEXT("console open — /console to close")
-				                               : SCompanionAiNotice::ChatPrompt);
+				                               : SCompanionAiNotice::Prompt());
 			}
 			UE_LOG(LogCompanionRuntime, Log, TEXT("Console toggled -> %s"),
 				bNowVisible ? TEXT("open") : TEXT("closed"));
@@ -728,7 +728,7 @@ void UCompanionRuntimeSubsystem::ResetForNextViewer()
 	{
 		Hud->ClearChatLog();
 		Hud->SetMicListening(false);
-		Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
+		Hud->SetStatusText(SCompanionAiNotice::Prompt());
 	}
 
 	UE_LOG(LogCompanionRuntime, Log, TEXT("Session reset for the next viewer: conversation history cleared%s."),
@@ -753,7 +753,7 @@ void UCompanionRuntimeSubsystem::HandleMicToggled(bool bListening)
 		Companion->StopListening();
 		if (Hud.IsValid())
 		{
-			Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
+			Hud->SetStatusText(SCompanionAiNotice::Prompt());
 		}
 		// The transcript arrives asynchronously and enters at SubmitUserText, which is where the
 		// thinking aversion is armed. Nothing to do for gaze here.
@@ -1084,8 +1084,8 @@ void UCompanionRuntimeSubsystem::HandleCompanionSpoke(const FString& Text)
 
 	if (Hud.IsValid())
 	{
-		Hud->AppendChatEntry(TEXT("Eliza"), Text);
-		Hud->SetStatusText(SCompanionAiNotice::ChatPrompt);
+		Hud->AppendChatEntry(SCompanionAiNotice::Speaker(), Text);
+		Hud->SetStatusText(SCompanionAiNotice::Prompt());
 	}
 
 	// Safety net for the adoption above: this handler runs from the broadcast the character fires

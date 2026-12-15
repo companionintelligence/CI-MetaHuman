@@ -187,7 +187,13 @@ def patch_ai_notice(html: str) -> str:
         return html
     if html.count("</body>") != 1:
         raise ValueError("expected exactly one </body>")
-    notice = AI_NOTICE.format(text=AI_NOTICE_TEXT, url=escape(privacy_policy_url(), quote=True))
+    june = os.environ.get("MHLLM_RESIDENT", "").strip().lower() == "june"
+    text = "June is an AI. Her replies are generated and can be wrong." if june else AI_NOTICE_TEXT
+    notice = AI_NOTICE.format(text=text, url=escape(privacy_policy_url(), quote=True))
+    if june:
+        # The default toolbar covers the first three lines of the chat transcript.
+        notice += ("<style>#playerUI #controls{left:auto!important;right:2%!important;"
+                   "top:max(76px,14%)!important}</style>")
     return html.replace("</body>", notice + "</body>", 1)
 
 
