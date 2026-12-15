@@ -55,6 +55,9 @@ jobs:
           --select E9,F --ignore F401 --output-format github
           Deployment Scripts
 
+      - name: Test the private microphone handoff
+        run: python -m unittest discover -s Deployment/bay07 -p 'test_june_mic.py'
+
       - name: Check the isolated Linux staging tree
         run: python Scripts/test_stage_runtime.py
 

@@ -208,6 +208,22 @@ void FVisemePlannerSpec::Define()
 			}
 		});
 
+		It("matches the shared speech track for IPA g and sustained vowels", [this, Span]()
+		{
+			TestEqual("IPA g", FVisemePlanner::VisemeForIpa(TEXT("ɡ")), EViseme::KK);
+			const auto T = FVisemePlanner::PlanFromAlignment(
+				{ Span(TEXT("ˈ"), 0.f, 0.02f), Span(TEXT("ɔ"), 0.02f, 0.08f),
+				  Span(TEXT("ː"), 0.10f, 0.05f), Span(TEXT("t"), 0.15f, 0.05f),
+				  Span(TEXT("u"), 0.20f, 0.05f), Span(TEXT("ˑ"), 0.25f, 0.03f) });
+			if (TestEqual("three shapes and rest", T.Num(), 4))
+			{
+				TestEqual("starts at zero", T[0].StartSeconds, 0.0f);
+				TestTrue("long vowel", FMath::IsNearlyEqual(T[0].DurationSeconds, 0.15f));
+				TestTrue("final modifier", FMath::IsNearlyEqual(T[3].StartSeconds, 0.28f));
+				TestEqual("ends at rest", T[3].Viseme, EViseme::Sil);
+			}
+		});
+
 		It("stays contiguous so sampling never falls in a hole", [this, Span]()
 		{
 			const TArray<FVisemeSpan> T = FVisemePlanner::PlanFromAlignment(

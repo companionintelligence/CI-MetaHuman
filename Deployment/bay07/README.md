@@ -41,3 +41,35 @@ The trusted speech bridge must publish one nonempty UTF-8 transcript at a time w
 The renderer checks every 20 ms on the game thread, removes the file before delivery and calls `SubmitTranscribedText`. The usual silence checks, opening sequence and conversation handling still apply. A deleted file signals consumption only. Check the actual model response and audible output separately. Clean up the private directory when both processes exit.
 
 For latency testing, record both directions in the same audio stream. Measure the gap from the visitor's last voiced sound to the first audible sound from June. Include recognition, the model, synthesis and playback. Warm up the model and speech services before the session and report cold starts separately. Keep the voice prompt short and preserve the previous topic for follow-up questions. Do not infer interactive latency from the WAV request alone.
+
+### Private hold-to-talk player
+
+For a private session, run the game and the Python bridge as the same Linux user. Each game instance needs its own inbox and ports. Keep signalling, speech and chat on loopback. Set `JUNE_BRIDGE_TOKEN` in the bridge environment to the transcription worker's bearer credential. The default worker accepts a mono 16 kHz PCM16 WAV at `http://127.0.0.1:15880/transcribe` and returns JSON with a `text` field. The older unauthenticated test recognizer is separate. Chat and synthesized speech still use the game's own configuration.
+
+Start the June signalling service with the player on 18090 and the streamer's WebSocket on 18091. Set the existing authenticated speech and chat relay URLs for the game. In a shell with the credential available, launch the renderer and the wrapper with the same inbox. For example, from the repository root or a private stage containing these files, use the following commands with the path to your private package.
+
+~~~sh
+export MHLLM_TRANSCRIPT_DIR="$(mktemp -d /dev/shm/june.XXXXXXXX)"
+env -u JUNE_BRIDGE_TOKEN bash Deployment/bay07/run-june.sh /path/to/Linux/MetaHumanLocalLLM.sh \
+  -RenderOffscreen -Unattended -NoSplash -nohmd -AudioMixer \
+  -PixelStreamingURL=ws://127.0.0.1:18091 -PixelStreamingEncoderCodec=VP8 &
+game=$!
+python3 Deployment/bay07/june_mic.py
+~~~
+
+For a remote visitor, forward ports 18090 and 18092 on a private SSH connection and establish the WebRTC media path separately. Keep the same local port numbers. Open the printed private link, including the fragment. The wrapper loads the existing player in a frame, with microphone access confined to the wrapper. The session link authorizes one renderer until this process stops. Keep it private. Refreshing the page clears access. Reopen the original link to reconnect.
+
+Select **Enable voice** and grant microphone permission. This opens and immediately closes a test track. Hold the button, or focus it and hold Space or Enter. Speak when the status changes to Listening. Release to send. Escape or Cancel discards the turn before delivery, including during transcription. Audio between 0.2 and 15 seconds goes to the worker only on release. Switching tabs cancels recording. **Voice off** closes the audio context. The status “Sent” confirms that a transcript entered the inbox. Verify the game consumes it and answers before ending the session.
+
+At the end, stop the bridge and game, check the child game process has exited and remove the empty inbox. Shut down the dedicated signalling service and forwards. This wrapper is for one trusted visitor. Use a separately authenticated service for public or multi-tenant use.
+
+### Repeatable checks
+
+Run `python3 -m unittest discover -s Deployment/bay07 -p 'test_june_mic.py'` for offline HTTP tests. For a browser and real recognition test, use Chrome, Node.js and Playwright on a machine with access to the loopback worker. Choose a short mono 16-bit WAV that you have permission to transcribe.
+
+~~~sh
+NODE_PATH=/path/to/Companion-Avatar/node_modules \
+  node Deployment/bay07/verify_mic.cjs /path/to/question.wav /path/to/follow-up.wav
+~~~
+
+The browser uses each file as a simulated microphone, never the hardware input. It loads an isolated wrapper on port 18952, blocks the player and confirms that tracks close and each transcript reaches a temporary inbox. `JUNE_TEST_PORT` and `JUNE_STT_PORT` override the wrapper and recognizer ports for this check. Output includes transcripts. Keep it private. The release-to-inbox time excludes game, model, synthesis and playback latency.
