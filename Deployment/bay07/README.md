@@ -31,3 +31,13 @@ KOKORO_THREADS=8 uvicorn app:app --workers 1 --host 127.0.0.1 --port 13400
 Set `JUNE_VOICE_URL=http://127.0.0.1:13400` when launching the game. This sets both `KOKORO_SERVER_URL` and `KOKORO_ALIGNER_URL`. Leave it unset to keep separate endpoints. For a remote service, use a private tunnel. Warm the selected voice before measuring interactive latency. The health check alone does not load the model.
 
 The WAV and alignment endpoints reuse a single synthesis when text, voice and speed match and the second endpoint arrives within three seconds of synthesis. The service drops the pair after one match and prunes expired entries on the next request. It holds at most four unpaired results. Run `HF_HUB_OFFLINE=1 python -m unittest test_app` in the service directory for the pairing tests.
+
+## Spoken turns from a Pixel Streaming visitor
+
+The game host's capture device and the visitor's microphone can be on different machines. To pass final speech recognition results into the running game, set `MHLLM_TRANSCRIPT_DIR` to an absolute, fresh, private directory before launching the renderer. Start one bridge and one game per directory. This option is disabled by default. An absent directory or a pending visitor.utf8 at startup also disables it. On Linux a directory created with `mktemp -d /dev/shm/june.XXXXXXXX` keeps the handoff in memory.
+
+The trusted speech bridge must publish one nonempty UTF-8 transcript at a time with a maximum size of 2048 bytes. Write a temporary file in the same directory, close it and rename it to `visitor.utf8` atomically. Only the bridge and game account should be able to write to this directory. Never allow a remote client to choose a filesystem path. Do not send partial transcripts. Wait until the game consumes the pending file before publishing the next utterance.
+
+The renderer checks every 20 ms on the game thread, removes the file before delivery and calls `SubmitTranscribedText`. The usual silence checks, opening sequence and conversation handling still apply. A deleted file signals consumption only. Check the actual model response and audible output separately. Clean up the private directory when both processes exit.
+
+For latency testing, record both directions in the same audio stream. Measure the gap from the visitor's last voiced sound to the first audible sound from June. Include recognition, the model, synthesis and playback. Warm up the model and speech services before the session and report cold starts separately. Keep the voice prompt short and preserve the previous topic for follow-up questions. Do not infer interactive latency from the WAV request alone.
