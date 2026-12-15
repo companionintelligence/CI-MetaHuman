@@ -127,6 +127,32 @@ namespace
 		return P;
 	}
 
+	// Rocketbox supplies complete mouth poses, including the jaw. The ARKit
+	// set remains useful for the eyes, eyebrows and cheeks. Silence is the
+	// bind pose and the exporter discards its empty morph.
+	FFaceProfile BuildJune()
+	{
+		FFaceProfile P = BuildARKit();
+		P.ProfileName = TEXT("June");
+		P.Shapes.Reset();
+		Add(P, EViseme::Sil, {});
+		Add(P, EViseme::PP, {{TEXT("viseme_PP"), 1.00f}});
+		Add(P, EViseme::FF, {{TEXT("viseme_FF"), 0.90f}});
+		Add(P, EViseme::TH, {{TEXT("viseme_TH"), 0.84f}});
+		Add(P, EViseme::DD, {{TEXT("viseme_DD"), 0.84f}});
+		Add(P, EViseme::KK, {{TEXT("viseme_KK"), 0.85f}});
+		Add(P, EViseme::CH, {{TEXT("viseme_CH"), 0.90f}});
+		Add(P, EViseme::SS, {{TEXT("viseme_SS"), 0.88f}});
+		Add(P, EViseme::NN, {{TEXT("viseme_nn"), 0.86f}});
+		Add(P, EViseme::RR, {{TEXT("viseme_RR"), 0.85f}});
+		Add(P, EViseme::AA, {{TEXT("viseme_aa"), 0.85f}});
+		Add(P, EViseme::E,  {{TEXT("viseme_E"),  0.85f}});
+		Add(P, EViseme::IH, {{TEXT("viseme_I"),  0.85f}});
+		Add(P, EViseme::OH, {{TEXT("viseme_O"),  0.90f}});
+		Add(P, EViseme::OU, {{TEXT("viseme_U"),  0.92f}});
+		return P;
+	}
+
 	// ARKit as a MetaHuman face hears it over Live Link (the resident "Eliza", Phase M).
 	//
 	// A MetaHuman face is moved by RigLogic joints, not by morph targets: ABP_MH_LiveLink reads a
@@ -237,6 +263,11 @@ const FFaceProfile& FFaceProfile::ARKitMH()
 
 const FFaceProfile& FFaceProfile::ByName(const FString& Name)
 {
+	if (Name.Equals(TEXT("June"), ESearchCase::IgnoreCase))
+	{
+		static const FFaceProfile June = BuildJune();
+		return June;
+	}
 	if (Name.Equals(TEXT("ARKitMH"), ESearchCase::IgnoreCase))
 	{
 		return ARKitMH();

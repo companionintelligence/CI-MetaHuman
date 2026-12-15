@@ -32,7 +32,7 @@ assert len(face.data.shape_keys.key_blocks)==68
 # June faces -Y in Blender. Apply turns in actor space. The two arms have
 # different bone rolls and the incoming GLB already has a relaxed pose.
 scene = bpy.context.scene
-scene.frame_start, scene.frame_end, scene.render.fps = 1, 361, 30
+scene.frame_start, scene.frame_end, scene.render.fps = 1, 481, 30
 axes = {b.name: (rig.matrix_world @ b.matrix).to_quaternion() for b in rig.pose.bones}
 rest = {b.name: b.rotation_quaternion.copy() for b in rig.pose.bones}
 
@@ -45,33 +45,44 @@ def turn(name, x, y, z):
     bone.keyframe_insert(data_path='rotation_quaternion', frame=frame)
 
 
-# A continuous listening pose, independent of the speech-driven facial rig.
-# Angle the shoulders, counterturn the head, and rest one hand by the waist.
-# Two small outward beats ease back at different points in the breath cycle.
-for frame in range(scene.frame_start, scene.frame_end + 1, 5):
-    t = (frame - 1) * math.tau / (scene.frame_end - 1)
-    breath = math.sin(3 * t)
-    weight = math.sin(t)
-    open_hand = ((1 - math.cos(2 * t)) / 2) ** 3 * (.8 + .2 * weight)
-    turn('Spine', .35 * breath, 1.15 + .55 * weight, -5)
-    turn('Spine1', .32 * breath, 0, -2 + .85 * weight)
-    turn('Spine2', .38 * breath, -.5, -2 + .7 * weight)
-    turn('Neck', -.65 * breath, -.65, 4)
-    turn('Head', -.4 * breath + .8 * math.sin(4*t), -1.6 * weight, 5 - weight)
-    turn('RightArm', -2 - weight, 3, 0)
-    turn('RightForearm', -9 + 2 * weight, 0, 2)
-    turn('LeftArm', -4 - 6 * open_hand, -4 - 3 * open_hand, 1)
-    turn('LeftForearm', -48 - 16 * open_hand, 1, -28 + 25 * open_hand)
-    turn('LeftHand', -3 - 6 * open_hand, -13 * open_hand, -9)
+# Four matching four-second phrases. The runtime holds the first section
+# when listening, plays one of the other three when speaking and returns
+# at a shared neutral pose. Feet and pelvis stay at their imported marks.
+def arc(phase, start, stop):
+    u = min(1., max(0., (phase - start) / (stop - start)))
+    return math.sin(math.pi * u) ** 2
+
+
+for frame in range(1, scene.frame_end + 1, 3):
+    section, sample = divmod(frame - 1, 120)
+    u = sample / 120
+    breath = math.sin(math.tau * u)
+    weight = math.sin(math.tau * u) ** 3
+    left = arc(u, .03, .82) if section == 1 else .65 * arc(u, .3, .99) if section == 3 else 0.
+    right = arc(u, .05, .89) if section == 2 else .44 * arc(u, .02, .68) if section == 3 else 0.
+    nod = arc(u, .10, .31) - .37 * arc(u, .31, .52) if section else .45 * arc(u, .5, .8)
+    lead = left - right
+    # Spine is also the parent of the hip chains on this rig. Leave it fixed.
+    turn('Spine1', .72 * breath - .85 * nod, 1.1 + .65 * weight, -5.5 - 2 * lead + .7 * weight)
+    turn('Spine2', .39 * breath, -.5, -2 + .9 * weight - 3 * lead)
+    turn('Neck', -.62 * breath, -.65, 3 + 2 * lead)
+    turn('Head', -.4 * breath - 3.7 * nod, -2.5 * weight + lead, 4.5 + 2 * lead - 1.4 * weight)
+    turn('RightArm', -3 - weight - 16 * right, 3 + 11 * right, 1)
+    turn('RightForearm', -14 + 2 * weight - 62 * right, -4 * right, 4 + 11 * right)
+    turn('RightHand', -10 * right, 29 * right, 8 * right)
+    turn('LeftArm', -4 - 13 * left, -4 - 10 * left, 1)
+    turn('LeftForearm', -43 - 32 * left, 1, -25 + 29 * left)
+    turn('LeftHand', -3 - 7 * left, -27 * left, -9 + 7 * left)
 scene.frame_set(1)
 start = {b.name: b.matrix.copy() for b in rig.pose.bones}
-for frame in (1, 91, 181, 271, 361):
+for frame in (1, 61, 121, 181, 241, 301, 361, 421, 481):
     scene.frame_set(frame)
     for name in ('LeftHand', 'RightHand', 'Head'):
         p = rig.matrix_world @ rig.pose.bones[name].head
         print('June pose', frame, name, tuple(round(x, 3) for x in p))
-for name in ('LeftHand', 'RightHand', 'Head', 'LeftFoot', 'RightFoot'):
-    assert (rig.pose.bones[name].matrix.translation - start[name].translation).length < .0001, name
+    for name in ('LeftFoot', 'RightFoot', 'LeftHand', 'RightHand', 'Head'):
+        if name.endswith('Foot') or (frame - 1) % 120 == 0:
+            assert (rig.pose.bones[name].matrix.translation - start[name].translation).length < .0001, name
 rig.animation_data.action.name='Breathing'
 scene.frame_set(1)
 bpy.ops.export_scene.fbx(filepath=str(out/'June.fbx'),use_selection=True,object_types={'ARMATURE','MESH'},

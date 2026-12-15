@@ -1944,11 +1944,14 @@ try:
             raise RuntimeError("June.fbx did not import as a skeletal mesh")
         names = [str(m.get_name()) for m in mesh.get_editor_property("morph_targets")]
         w("June: %d morphs, sample %s" % (len(names), names[:4]))
-        if not {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft"}.issubset(names):
-            raise RuntimeError("June face shape names do not match the ARKit profile")
+        required = {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "mouthSmileRight",
+                    "browInnerUp", "browOuterUpLeft", "browOuterUpRight", "cheekSquintLeft", "cheekSquintRight"}
+        required.update("viseme_" + v for v in "PP FF TH DD KK CH SS nn RR aa E I O U".split())
+        if not required.issubset(names):
+            raise RuntimeError("Missing June curves: " + str(sorted(required.difference(names))))
         actor = spawn(unreal.SkeletalMeshActor, RES_POS, yaw=RES_YAW)
         actor.set_actor_label("June")
-        actor.set_editor_property("tags", ["CompanionFace", "FaceProfile=ARKit"])
+        actor.set_editor_property("tags", ["CompanionFace", "FaceProfile=June", "FaceGain=1.1", "FacePoseCap=1.0"])
         comp = actor.skeletal_mesh_component
         comp.set_skeletal_mesh(mesh)
         for index, slot in enumerate(mesh.get_editor_property("materials")):
@@ -2002,7 +2005,7 @@ try:
         JUNE_EYE_Z = mesh.get_bounds().box_extent.z * 2.0 * 0.93
         if not 130.0 < JUNE_EYE_Z < 195.0:
             raise RuntimeError("June imported at the wrong scale: " + str(JUNE_EYE_Z))
-        w("resident: JUNE placed (Rocketbox, FaceProfile=ARKit, morphs=%d, idle=%s, eyeZ=%.1f)" %
+        w("resident: JUNE placed (Rocketbox, FaceProfile=June, morphs=%d, idle=%s, eyeZ=%.1f)" %
           (len(names), anim.get_name(), JUNE_EYE_Z))
 
     # ---------- the default resident (MHLLM_RESIDENT=mannequin): Epic's UE mannequin ----------

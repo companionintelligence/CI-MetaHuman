@@ -62,7 +62,7 @@ struct CICOMPANION_API FVisemeShape
 
 // Maps the neutral viseme vocabulary onto one specific rig's curve names.
 //
-// Two concrete profiles ship: CC (Reallusion Character Creator, e.g. the resident "Nia") and
+// Base profiles include CC (Reallusion Character Creator, e.g. the resident "Nia") and
 // ARKit (MetaHuman). They are NOT interchangeable — Nia was probed and carries 0 of 10 sampled
 // ARKit names but all 15 CC viseme morphs (Docs/reference/nia-morph-targets.txt), which is why
 // the rig names had to move behind a profile at all.
@@ -141,7 +141,7 @@ struct CICOMPANION_API FFaceProfile
 	// curves. 38 curves.
 	static const FFaceProfile& ARKitMH();
 
-	// Looks up a profile by name ("CC" / "ARKit" / "ARKitMH"), defaulting to CC for anything unrecognised. Which
+	// Looks up a profile by name ("CC" / "ARKit" / "ARKitMH" / "June"), defaulting to CC for anything unrecognised. Which
 	// name to ask for is no longer assumed here: the authored map declares its resident's rig (see
 	// UCompanionFaceSubsystem::ResolveProfileName) -- ARKit for the opt-in MetaHuman resident, CC
 	// for the opt-in Reallusion "Nia". The default mannequin has no facial rig and declares none.

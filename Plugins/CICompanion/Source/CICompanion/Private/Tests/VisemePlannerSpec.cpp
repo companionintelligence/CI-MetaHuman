@@ -8,6 +8,15 @@ END_DEFINE_SPEC(FVisemePlannerSpec)
 // the backend suite.
 void FVisemePlannerSpec::Define()
 {
+	It("holds closure across contiguous phonemes sharing a shape", [this]()
+	{
+		TArray<FVisemeSpan> Track;
+		Track.Emplace(0.0f, 0.10f, EViseme::PP);
+		Track.Emplace(0.10f, 0.10f, EViseme::PP);
+		const auto Mix = FVisemePlanner::SampleAt(Track, 0.08f, 0.04f);
+		TestEqual("no dip at an M to B transition", Mix.FindRef(EViseme::PP), 1.0f);
+	});
+
 	Describe("PlanFromText", [this]()
 	{
 		It("produces nothing for empty text", [this]()

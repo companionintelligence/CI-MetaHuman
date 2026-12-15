@@ -242,6 +242,12 @@ TMap<EViseme, float> FVisemePlanner::SampleAt(const TArray<FVisemeSpan>& Track, 
 		{
 			const float Alpha = FMath::Clamp((TimeSeconds - TailStart) / Blend, 0.0f, 1.0f);
 			const EViseme NextV = Track[Index + 1].Viseme;
+			// Adjacent phonemes can share one shape (e.g. M and B). A second
+			// Add would overwrite its fading weight and momentarily open the lips.
+			if (Active.Viseme == NextV)
+			{
+				return Out;
+			}
 			if (Active.Viseme != EViseme::Sil)
 			{
 				Out.Add(Active.Viseme, 1.0f - Alpha);

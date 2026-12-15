@@ -8,6 +8,28 @@ END_DEFINE_SPEC(FFaceProfileSpec)
 // alongside the rest of the backend suite.
 void FFaceProfileSpec::Define()
 {
+	It("uses June's authored mouth shapes without stacking another jaw", [this]()
+	{
+		const FFaceProfile& June = FFaceProfile::ByName(TEXT("june"));
+		TestEqual("June profile", June.ProfileName, FName(TEXT("June")));
+		TSet<FName> Unique;
+		for (int32 I = 1; I <= static_cast<int32>(EViseme::OU); ++I)
+		{
+			TMap<FName, float> Curves;
+			June.Accumulate(static_cast<EViseme>(I), 1.0f, Curves);
+			TestEqual("one complete shape", Curves.Num(), 1);
+			for (const TPair<FName, float>& Pair : Curves)
+			{
+				TestTrue("native morph", Pair.Key.ToString().StartsWith(TEXT("viseme_")));
+				Unique.Add(Pair.Key);
+			}
+		}
+		TestEqual("distinct shapes", Unique.Num(), 14);
+		TestTrue("neutral silence", June.Shapes.FindChecked(EViseme::Sil).Curves.IsEmpty());
+		TestTrue("expressions and eyes retained", June.AllCurves().Contains(FName(TEXT("mouthSmileLeft")))
+			&& June.AllCurves().Contains(FName(TEXT("eyeBlinkRight"))));
+	});
+
 	Describe("CharacterCreator profile", [this]()
 	{
 		It("covers every viseme in the vocabulary", [this]()

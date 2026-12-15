@@ -231,6 +231,7 @@ jobs:
         env:
           HF_HUB_OFFLINE: "1"
         run: |
+          python -m unittest test_app
           python - <<'PY'
           import struct
 
@@ -241,7 +242,7 @@ jobs:
           import app
 
           routes = {route.path for route in app.app.routes}
-          assert {"/health", "/speak"} <= routes, routes
+          assert {"/health", "/speak", "/api/v1/audio/speech", "/v1/audio/speech"} <= routes, routes
           assert app.health() == {"ok": True, "model": app.MODEL_FILE, "frame_rate": app.FRAME_RATE}
 
           # The RIFF header the client parses: sizes must agree with the payload.

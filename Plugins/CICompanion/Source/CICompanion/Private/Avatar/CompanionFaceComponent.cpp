@@ -7,6 +7,7 @@
 #include "CICompanionEnv.h"
 #include "Avatar/CompanionLiveLinkFaceSource.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/PoseAsset.h"
 
 
@@ -468,6 +469,11 @@ TMap<FName, float> UCompanionFaceComponent::ComposeFrame(float DeltaTime)
 		}
 	}
 
+	if (Profile.ProfileName == TEXT("June"))
+	{
+		DeliveryWeight = FMath::FInterpTo(DeliveryWeight, bSpeaking ? 1.0f : 0.0f,
+			DeltaTime, bSpeaking ? 6.0f : 3.0f);
+	}
 	Gaze.Advance(DeltaTime);
 	AddExpressionAndEyes(Curves);
 	return Curves;
@@ -513,6 +519,23 @@ void UCompanionFaceComponent::AddExpressionAndEyes(TMap<FName, float>& Curves) c
 	if (bEmotionEnabled)
 	{
 		Emotion.AccumulateInto(Profile, Curves);
+		if (Profile.ProfileName == TEXT("June") && Emotion.GetEmotion() == EEmotionType::Neutral)
+		{
+			// A short brow lift at voice onset, then quieter emphasis on vowels.
+			// Ease the corners back on lip closures and rounded sounds.
+			const float Accent = DeliveryWeight * FMath::Exp(-2.6f * SpeechElapsed);
+			const float Open = FMath::Max(Curves.FindRef(TEXT("viseme_aa")), Curves.FindRef(TEXT("viseme_E")));
+			const float Seal = FMath::Max(Curves.FindRef(TEXT("viseme_PP")),
+				FMath::Max(Curves.FindRef(TEXT("viseme_U")), Curves.FindRef(TEXT("viseme_O"))));
+			const float Smile = (0.105f + 0.065f * DeliveryWeight) * (1.0f - FMath::Clamp(Seal, 0.0f, 1.0f));
+			Curves.FindOrAdd(TEXT("mouthSmileLeft")) += Smile;
+			Curves.FindOrAdd(TEXT("mouthSmileRight")) += Smile * 0.84f;
+			Curves.FindOrAdd(TEXT("cheekSquintLeft")) += 0.065f;
+			Curves.FindOrAdd(TEXT("cheekSquintRight")) += 0.065f;
+			Curves.FindOrAdd(TEXT("browInnerUp")) += 0.06f + 0.21f * Accent;
+			Curves.FindOrAdd(TEXT("browOuterUpLeft")) += 0.28f * Accent + 0.06f * Open;
+			Curves.FindOrAdd(TEXT("browOuterUpRight")) += 0.16f * Accent + 0.05f * Open;
+		}
 
 		// ...and then the one place two layers genuinely contradict each other, resolved in favour
 		// of the blink. Fear and Alert hold the eyes WIDE; a blink shuts them. Both were being
@@ -536,12 +559,42 @@ void UCompanionFaceComponent::AddExpressionAndEyes(TMap<FName, float>& Curves) c
 	}
 }
 
+void UCompanionFaceComponent::AdvancePresenter(float DeltaTime)
+{
+	if (!TargetMesh || Profile.ProfileName != TEXT("June"))
+	{
+		return;
+	}
+	UAnimSingleNodeInstance* Player = TargetMesh->GetSingleNodeInstance();
+	// Leave previous exports and user-supplied animations on their own clocks.
+	if (!Player || !FMath::IsNearlyEqual(Player->GetLength(), 16.0f, 0.08f))
+	{
+		return;
+	}
+	Player->SetPlaying(false);
+	PresenterTime += FMath::Max(0.0f, DeltaTime);
+	const bool bStart = PresenterSection == 0 && bSpeaking;
+	if (bStart || PresenterTime >= 4.0f)
+	{
+		// A listening pose can yield immediately. Finish an arm sweep before
+		// switching back to rest, even if a short reply has already ended.
+		PresenterTime = bStart ? 0.0f : FMath::Fmod(PresenterTime, 4.0f);
+		PresenterSection = bSpeaking ? NextGesture : 0;
+		if (bSpeaking)
+		{
+			NextGesture = NextGesture % 3 + 1;
+		}
+	}
+	Player->SetPosition(4.0f * PresenterSection + PresenterTime, false);
+}
+
 void UCompanionFaceComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
 	// Before composing anything: did last frame's write survive the mesh's animation pass?
 	SampleSurvival();
+	AdvancePresenter(DeltaTime);
 
 	const TMap<FName, float> Curves = ComposeFrame(DeltaTime);
 

@@ -217,6 +217,13 @@ private:
 
 	FFaceProfile Profile;
 
+	// June's four matching animation sections are baked in export_june.py.
+	void AdvancePresenter(float DeltaTime);
+	float PresenterTime = 0.0f;
+	int32 PresenterSection = 0;
+	int32 NextGesture = 1;
+	float DeliveryWeight = 0.0f;
+
 	// Profile.AllCurves() computed ONCE per profile rather than per frame.
 	//
 	// AllCurves builds a TSet and then flattens it to a TArray, and ApplyCurves calls it to zero the
