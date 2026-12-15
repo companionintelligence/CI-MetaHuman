@@ -508,9 +508,17 @@ FCompanionStagePlan CompanionStage::BuildPlan(const UCompanionStageSettings* Set
 			Screens.Add(Key.Screen);
 		}
 	}
-	Plan.FocalMm = Opening->FocalMm;
+	// The extra machine bays need a wider landscape master. Match both
+	// lenses at the end of the dolly and retain the original close-up.
+	const bool bHall = !bPortrait && Env(TEXT("MHLLM_RESIDENT")).Equals(TEXT("june"), ESearchCase::IgnoreCase);
+	if (bHall)
+	{
+		Plan.Home.FocalMm = 32.0f;
+		Plan.Home.Aperture = 8.0f;
+	}
+	Plan.FocalMm = bHall ? Plan.Home.FocalMm : Opening->FocalMm;
 	Plan.FilmbackMm = Opening->FilmbackMm;
-	Plan.Aperture = Opening->Aperture;
+	Plan.Aperture = bHall ? Plan.Home.Aperture : Opening->Aperture;
 	Plan.Opening.Build(Points, LookAts, Screens, FMath::Max(Opening->Seconds, 0.1f), Opening->AccelFrac, Opening->DecelFrac);
 
 	Plan.Lobby = Framing(Settings->FindShotFor(Settings->LobbyShot, bPortrait));

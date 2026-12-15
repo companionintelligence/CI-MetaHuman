@@ -528,7 +528,7 @@ try:
         import stage_layout as _stage_ini
         library = LAYOUT.get("tapeLibrary")
         if library and RESIDENT == library["resident"]:
-            _stage_ini.dress_tape_library(BLOCKOUTS, library)
+            _stage_ini.dress_tape_library(LAYOUT, library)
             w("Tape library: %d blockouts after dressing" % len(BLOCKOUTS))
         _proj = str(unreal.Paths.project_dir()).replace("\\", "/").rstrip("/")
         _ini = os.path.join(_proj, "Config", "DefaultGame.ini")

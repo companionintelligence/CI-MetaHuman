@@ -1,6 +1,9 @@
 {
   "tapeLibrary": {
     "resident": "june",
+    "rows": 4,
+    "pitchCm": 400,
+    "riseCm": 165,
     "alcove": "recess_back",
     "prototype": "T3420_8",
     "window": {"x": 1156, "y": -660, "yaw": 0},
