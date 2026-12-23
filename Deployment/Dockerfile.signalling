@@ -3,10 +3,10 @@
 # signalling image stops at 5.5, which makes it an unreliable default for this 5.8 project.
 #
 # The base is pinned by digest. Upstream's own SignallingWebServer/Dockerfile uses the floating
-# `node:lts`; this is what that tag resolved to on 2026-11-12 (Node 26.13.1, Debian trixie).
+# `node:lts`; this is what that tag resolved to on 2026-12-22 (Node 26.15.1, Debian trixie).
 # setup.sh accepts any Node >= the NODE_VERSION file at the pinned ref (v22.14.0), so moving the
 # pin forward is safe as long as it stays at or above that.
-FROM node:26.13.1-trixie@sha256:e18c3ccdf7d71619990b0e85639f506e2028a95410999cab24cc373cbd10e0ac
+FROM node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
 
 ARG PIXEL_STREAMING_INFRASTRUCTURE_REF=289b9542159a6ee6a5d0f62834f1f27a472397b6
 

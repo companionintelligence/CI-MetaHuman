@@ -366,7 +366,7 @@ ghcr.io/epicgames/unreal-engine:dev-5.8.4@sha256:675755b3b06fc3bf450a1eafe52a75f
 ghcr.io/epicgames/unreal-engine:dev-5.5.4@sha256:3f7b292cda7f6066aeaea46fa95a520a0d26811810e0d082cfbf5dc85018bd82
 ghcr.io/epicgames/unreal-engine:runtime-pixel-streaming@sha256:dd6927514c845ca6431003dfdee081c1c33e7e3cbfbffaaab79a176fa9934c79
 ubuntu:26.04@sha256:065aa8626841f16057b78b027b464cd59c4fac36c204c72dcbf48d66f5fa8a96
-node:26.13.1-trixie@sha256:e18c3ccdf7d71619990b0e85639f506e2028a95410999cab24cc373cbd10e0ac
+node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
 python:3.12.16-slim-trixie@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 docker/dockerfile:1.27.1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
@@ -378,7 +378,7 @@ rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f
 | `dev-5.5.4` | `Dockerfile`, `Dockerfile.amd` (stage `engine-5.5`); `Dockerfile.editorpreview` | was `dev-5.5` |
 | `runtime-pixel-streaming` | `Dockerfile` runtime stage (NVIDIA) | Epic publishes no versioned tag for it |
 | `ubuntu:26.04` | `Dockerfile.amd` runtime, `Dockerfile.editorpreview`, `Dockerfile.mesagit` builder | |
-| `node:26.13.1-trixie` | `Dockerfile.signalling` | what `node:lts` resolved to; `setup.sh` needs Node ≥ the pinned ref's `NODE_VERSION` (v22.14.0) |
+| `node:26.15.1-trixie` | `Dockerfile.signalling` | what `node:lts` resolved to; `setup.sh` needs Node ≥ the pinned ref's `NODE_VERSION` (v22.14.0) |
 | `python:3.12.16-slim-trixie` | `kokoro-align/Dockerfile` | what `python:3.12-slim` resolved to; stay on 3.12, misaki requires < 3.13 |
 | `docker/dockerfile:1.27.1` | the `# syntax=` line of every Dockerfile | the BuildKit frontend that parses the file; what `docker/dockerfile:1` resolved to |
 | `rhysd/actionlint:1.7.12` | `checks.yml` | lints the workflows |
