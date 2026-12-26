@@ -4,6 +4,7 @@
 #include "JuneMuseumSubsystem.generated.h"
 
 class ACameraActor;
+class UGroomComponent;
 class UProceduralMeshComponent;
 class SEditableTextBox;
 class FJsonObject;
@@ -42,6 +43,22 @@ private:
     float Age = 0, Moment = 0, NextFrame = 0, SpeechTime = 0;
     int32 Phase = 0;
     void Walkthrough();
+    TWeakObjectPtr<UGroomComponent> Hair;
+    FString HairStyle;
+    bool bHairReel = false;
+    bool bSpringFallback = false;
+    int32 ReelFrame = -90;
+    double ReelReadyAt = 0;
+    float HairSway = 0, HairSpeed = 0;
+    FQuat LastHead = FQuat::Identity;
+    void ApplyHair();
+    void UpdateHair(float DeltaTime);
+    void CaptureHair();
+    void StreamHair();
+    bool SwitchLiveRoom(int32 Index);
+    TSharedPtr<struct FJuneStream> Stream;
+    void PoseHair(float T, bool Probe);
+    TSharedPtr<struct FJuneHairBenchmark> HairBenchmark;
     bool bRunning = false;
     bool bLive = false;
     bool bStill = false;

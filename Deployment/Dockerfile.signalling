@@ -49,4 +49,8 @@ COPY pixelstreaming/fonts/ /SignallingWebServer/SignallingWebServer/www/fonts/
 # which has to be reachable from the stream itself (NOTICE.md, "3D models under CC BY 4.0").
 COPY pixelstreaming/credits.html /SignallingWebServer/SignallingWebServer/www/credits.html
 
+# Optional thin viewer for a single June stream. The stock root player stays unchanged.
+COPY pixelstreaming/june-receiver.html /tmp/june-receiver.html
+RUN if [ "$MHLLM_RESIDENT" = june ]; then mv /tmp/june-receiver.html /SignallingWebServer/SignallingWebServer/www/; else rm /tmp/june-receiver.html; fi
+
 EXPOSE 8090 8888 8889

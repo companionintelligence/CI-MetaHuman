@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>June · Museum live view</title>
+<style>
+*{box-sizing:border-box}
+body{background:#071c23;color:white;font:15px/1.45 system-ui,sans-serif;margin:0}
+video{width:100%;height:100dvh;object-fit:contain;display:block}
+footer,button{border-radius:12px;background:#071c23e8;color:white;padding:.7rem 1rem}
+footer{position:absolute;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;text-align:center;font-size:13px}
+a{color:#b2fcee;margin-left:.5rem}
+aside{position:absolute;left:50%;top:54%;transform:translate(-50%,-50%);text-align:center}
+button{border:1px solid #b2fcee;font:inherit;cursor:pointer}
+</style>
+<video autoplay playsinline aria-label="June in the computer museum"></video>
+<footer>June is an AI. Her replies can be wrong. <a href="credits.html" target="_blank" rel="noopener">Credits</a>
+<a href="https://ci.computer/privacy/companion-presence" target="_blank" rel="noopener">Privacy</a></footer>
+<aside><p role="status">Connecting to the museum…</p><button hidden>Play with sound</button></aside>
+<script>
+// Single-stream receive-only companion to a private, same-origin Pixel Streaming 2 server.
+// No capture devices, sender tracks, external ICE infrastructure or control data.
+const video = document.querySelector('video')
+const statusLine = document.querySelector('p')
+const button = document.querySelector('button')
+const marks = window.juneTiming = {}
+const mark = name => { marks[name] ??= performance.timeOrigin + performance.now() }
+mark('script')
+const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/')
+const rtc = new RTCPeerConnection({iceServers: [], bundlePolicy: 'max-bundle'})
+const media = new MediaStream()
+const send = (type, data) => { if (!closed) ws.send(JSON.stringify({type, ...data})) }
+let queue = Promise.resolve(), closed = false, subscribed = false, poll
+const stop = () => {
+  if (closed) return
+  closed = true
+  clearTimeout(poll)
+  clearTimeout(expiry)
+  ws.close()
+  rtc.close()
+  video.srcObject = null
+}
+function retry() {
+  if (closed) return
+  stop()
+  statusLine.hidden = false
+  statusLine.textContent = 'The live connection ended.'
+  button.textContent = 'Reconnect'
+  button.hidden = false
+  button.onclick = () => location.reload()
+}
+let expiry = setTimeout(retry, 20000)
+window.addEventListener('pagehide', stop)
+ws.onclose = retry
+ws.onopen = () => { mark('socket'); send('listStreamers') }
+rtc.onconnectionstatechange = () => {
+  if (rtc.connectionState === 'failed') retry()
+  if (rtc.connectionState === 'connected') mark('peer')
+}
+rtc.onicecandidate = ({candidate}) => { if (candidate && !closed) send('iceCandidate', {candidate}) }
+async function play() {
+  try {
+    await video.play()
+    if (!closed) button.hidden = true
+  } catch {
+    if (!closed) { clearTimeout(expiry); button.hidden = false }
+  }
+}
+button.onclick = () => {
+  if (!marks.frame) {
+    clearTimeout(expiry)
+    expiry = setTimeout(retry, 20000)
+  }
+  play()
+}
+video.srcObject = media
+rtc.ontrack = ({track, receiver}) => {
+  mark(track.kind)
+  if ('jitterBufferTarget' in receiver) {
+    try { receiver.jitterBufferTarget = 25 } catch { /* Optional browser hint. */ }
+  }
+  media.addTrack(track)
+  track.onended = retry
+  if (track.kind === 'video') {
+    video.requestVideoFrameCallback(() => {
+      mark('frame')
+      clearTimeout(expiry)
+      if (!closed) { statusLine.hidden = true; video.controls = true }
+    })
+    play()
+  }
+}
+let pending = []
+async function receive(msg) {
+  if (closed) return
+  switch (msg.type) {
+    case 'ping': return send('pong', {time:msg.time})
+    case 'streamerList':
+      if (subscribed) return
+      clearTimeout(poll)
+      if (!msg.ids.length) {
+        poll = setTimeout(() => { if (!subscribed) send('listStreamers') }, 120)
+        return
+      }
+      if (msg.ids.length !== 1) return retry()
+      subscribed = true
+      mark('subscription')
+      return send('subscribe', {streamerId:msg.ids[0]})
+    case 'subscribeFailed': return retry()
+    case 'iceCandidate':
+      if (pending.length >= 128) return retry()
+      if (!rtc.remoteDescription) return pending.push(msg.candidate)
+      return rtc.addIceCandidate(msg.candidate)
+    case 'offer': {
+      if (msg.sfu) return retry()
+      mark('offer')
+      await rtc.setRemoteDescription({type:'offer', sdp:msg.sdp})
+      for (const t of rtc.getTransceivers()) t.direction = 'recvonly'
+      const params = new URLSearchParams(location.search)
+      const required = params.has('RequireCodec')
+      const codec = required ? params.get('RequireCodec') : params.get('PreferredCodec') || 'H264'
+      const vt = rtc.getTransceivers().find(t => t.receiver.track.kind === 'video')
+      if (vt?.setCodecPreferences && ['H264','VP8'].includes(codec)) {
+        const codecs = RTCRtpReceiver.getCapabilities('video').codecs
+        const target = codecs.filter(c => c.mimeType === 'video/' + codec)
+        if (required && !target.length) return retry()
+        const rest = codecs.filter(c => !target.includes(c) && (!required || c.mimeType === 'video/rtx'))
+        if (target.length) vt.setCodecPreferences([...target, ...rest])
+      } else if (required) return retry()
+      if (closed) return
+      mark('codecs')
+      const answer = await rtc.createAnswer()
+      if (closed) return
+      mark('created')
+      await rtc.setLocalDescription(answer)
+      if (closed) return
+      send('answer', {sdp:rtc.localDescription.sdp, minBitrateBps:2000000, maxBitrateBps:25000000})
+      mark('answer')
+      for (const c of pending) await rtc.addIceCandidate(c)
+      pending = []
+    }
+  }
+}
+ws.onmessage = event => {
+  queue = queue.then(() => receive(JSON.parse(event.data))).catch(retry)
+}
+</script>
+</html>
