@@ -11,7 +11,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
 const list = { type: 'streamerList', ids: ['June'] }
 const offer = { type: 'offer', sdp: 'simulated SDP' }
 
-function mount({ query = '', protocol = 'https:', codecs = ['H264', 'VP8', 'rtx', 'H264', 'AV1'] } = {}) {
+function mount({ query = '', hostname = 'example.invalid', protocol = 'https:', codecs = ['H264', 'VP8', 'rtx', 'H264', 'AV1'] } = {}) {
   let now = 0
   const timers = new Map()
   const sent = []
@@ -20,7 +20,8 @@ function mount({ query = '', protocol = 'https:', codecs = ['H264', 'VP8', 'rtx'
   const status = { hidden: false }
   const button = { hidden: true }
   const video = {
-    controls: false,
+    controls: false, volume: 1, muted: false, paused: false,
+    addEventListener(event, callback) { tab[event] = callback },
     async play() {},
     requestVideoFrameCallback(fn) { tab.frame = fn }
   }
@@ -38,6 +39,7 @@ function mount({ query = '', protocol = 'https:', codecs = ['H264', 'VP8', 'rtx'
     constructor(options) { tab.peer = this; this.options = options; this.closes = 0 }
     async setRemoteDescription(description) { this.remoteDescription = description }
     getTransceivers() { return channels }
+    async getStats() { return tab.stats() }
     async createAnswer() { return { type: 'answer', sdp: 'receive only' } }
     async setLocalDescription(description) { this.localDescription = description }
     async addIceCandidate(candidate) { inbound.push(candidate) }
@@ -47,10 +49,15 @@ function mount({ query = '', protocol = 'https:', codecs = ['H264', 'VP8', 'rtx'
   runInNewContext(source, {
     window, URLSearchParams, WebSocket: Socket, RTCPeerConnection: Peer,
     document: { querySelector: selector => ({ video, button, p: status })[selector] },
-    location: { protocol, host: 'example.invalid:1234', search: query, reload() { tab.reloads++ } },
+    location: { protocol, hostname, host: 'example.invalid:1234', search: query, reload() { tab.reloads++ } },
     navigator: { mediaDevices: { getUserMedia: capture, getDisplayMedia: capture, enumerateDevices: capture } },
     RTCRtpReceiver: { getCapabilities: () => ({ codecs: codecs.map(c => ({ mimeType: 'video/' + c })) }) },
-    MediaStream: class { tracks = []; addTrack(track) { this.tracks.push(track) } },
+    MediaStream: class {
+      tracks = []
+      addTrack(track) { this.tracks.push(track) }
+      getAudioTracks() { return this.tracks.filter(t => t.kind === 'audio') }
+      getVideoTracks() { return this.tracks.filter(t => t.kind === 'video') }
+    },
     performance: { timeOrigin: 1000, now: () => now },
     setTimeout(fn, delay) { timers.set(fn, now + delay); return fn },
     clearTimeout(fn) { timers.delete(fn) }
@@ -231,3 +238,98 @@ for (const [reason, fail] of Object.entries({
     assert.equal(t.reloads, 1)
   })
 }
+
+test('only opt-in loopback discovery polls early, then backs off', async () => {
+  for (const [hostname, query, delay] of [
+    ['127.0.0.1', '?FastStart=1', 35], ['localhost', '?FastStart=1', 35],
+    ['[::1]', '?FastStart=1', 35], ['example.invalid', '?FastStart=1', 120],
+    ['127.0.0.1', '', 120]
+  ]) {
+    const t = mount({ hostname, query })
+    const empty = { type: 'streamerList', ids: [] }
+    await t.send(empty)
+    t.advance(delay - 1)
+    assert.equal(t.sent.length, 0)
+    t.advance(1)
+    assert.equal(t.sent.length, 1)
+    t.advance(2100)
+    await t.send(empty)
+    t.advance(119)
+    assert.equal(t.sent.length, 1)
+    t.advance(1)
+    assert.equal(t.sent.length, 2)
+  }
+})
+
+function verifiedViewer() {
+  const t = mount({ query: '?VerifyMedia=1' })
+  t.reports = 0
+  t.report = new Map([
+    ['v', { type: 'codec', mimeType: 'video/H264' }],
+    ['a', { type: 'codec', mimeType: 'audio/OPUS' }],
+    ['video', { type: 'inbound-rtp', codecId: 'v', kind: 'video', framesDecoded: 2, frameWidth: 1920, frameHeight: 1080 }],
+    ['audio', { type: 'inbound-rtp', codecId: 'a', kind: 'audio', packetsReceived: 1 }]
+  ])
+  t.stats = () => { t.reports++; return t.report }
+  for (const kind of ['video', 'audio']) t.peer.ontrack({track: {kind, readyState: 'live'}, receiver: {}})
+  return t
+}
+
+test('strict receiver overlaps a fresh codec check with presentation', async () => {
+  const t = verifiedViewer()
+  t.loadeddata()
+  await settle()
+  assert.equal(t.reports, 1)
+  assert.equal(t.marks.ready, undefined)
+  t.advance(20)
+  t.frame()
+  await settle()
+  assert.equal(t.reports, 1)
+  assert.equal(t.marks.ready, t.marks.frame)
+  assert.equal(t.status.hidden, true)
+  assert.deepEqual(t.requests, [])
+})
+
+test('stale stats are replaced, late reports cannot resurrect a closed peer', async () => {
+  const t = verifiedViewer()
+  t.loadeddata()
+  t.advance(251)
+  t.frame()
+  await settle()
+  assert.equal(t.reports, 2)
+  assert.ok(t.marks.ready)
+  const end = verifiedViewer()
+  let resolve
+  end.stats = () => new Promise(done => { resolve = done })
+  end.loadeddata()
+  end.frame()
+  end.pagehide()
+  resolve(end.report)
+  await settle()
+  assert.equal(end.marks.ready, undefined)
+})
+
+test('missing decoded media or blocked sound never passes the strict gate', async () => {
+  for (const change of [
+    t => { t.report.get('v').mimeType = 'video/VP8' },
+    t => { t.report.get('video').frameWidth = 720 },
+    t => { t.report.get('video').framesDecoded = 0 },
+    t => { t.report.get('audio').packetsReceived = 0 },
+    t => { t.report.get('a').mimeType = 'audio/PCMU' },
+    t => { t.video.muted = true },
+    t => { t.video.srcObject.getAudioTracks()[0].muted = true },
+    t => { t.video.srcObject.getVideoTracks()[0].enabled = false },
+    t => { t.stats = () => { throw Error('statistics unavailable') } }
+  ]) {
+    const t = verifiedViewer()
+    change(t)
+    t.loadeddata()
+    t.frame()
+    await settle()
+    assert.equal(t.marks.ready, undefined)
+    assert.equal(t.status.hidden, false)
+    t.advance(20_001)
+    await settle()
+    assert.equal(t.button.textContent, 'Reconnect')
+  }
+})

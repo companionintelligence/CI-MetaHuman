@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Run a June-authored package against a local Companion Avatar loopback session.
 set -eu
+if [ "${1:-}" = --gallery ]; then
+    shift
+    exec python3 -B "$(dirname "$0")/../museum/launch_gallery.py" "$@"
+fi
 if [ "$#" -lt 1 ]; then
     echo "Usage: run-june.sh path/to/MetaHumanLocalLLM.sh [game flags...]" >&2
+    echo "       run-june.sh --gallery --help" >&2
     exit 2
 fi
 export MHLLM_RESIDENT=june MHLLM_BACKEND=ollama

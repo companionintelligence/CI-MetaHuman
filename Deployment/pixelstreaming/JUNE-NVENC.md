@@ -1,5 +1,7 @@
 # June museum H.264 on Linux
 
+[Start June’s private Shipping gallery](../museum/GALLERY.md) with the renderer and receiver in parallel, local voice and guided walking.
+
 Unreal 5.8.4 Linux Development and Shipping games can opt in to CUDA staging with `-MuseumStageNVENC`. Only the process hosting this single-user stream should set it. The default encoder is unchanged when the flag is absent. Editor, server and non-Linux targets exclude this adapter.
 
 ## Failure and workaround

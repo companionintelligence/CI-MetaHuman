@@ -13,6 +13,14 @@ require a tap on Play with sound.
 
 - `?RequireCodec=H264` restricts negotiation to H.264 plus retransmission support.
 - `?PreferredCodec=VP8` permits a negotiated fallback. H.264 is preferred by default.
+- `?FastStart=1` polls an empty streamer list every 35 ms during the first
+  2.1 seconds on loopback. It then returns to the normal 120 ms interval.
+- `?VerifyMedia=1` requires H.264. It overlaps the first WebRTC statistics check
+  with frame presentation. `window.juneTiming.ready` requires an unmuted playing
+  element, live tracks, a presented frame and a fresh sample with decoded
+  1920 × 1080 H.264 video and received Opus packets. Unsupported reports time
+  out to Reconnect. This measures media readiness. It cannot establish audible
+  speech, scene content, server-side codec hardware or model readiness.
 - For benchmarks, verify actual inbound codecs and decoded frames with WebRTC stats
   and check NVENC activity independently on the GPU. The local recorder codec cannot identify the network codec.
 

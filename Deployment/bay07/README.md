@@ -1,5 +1,7 @@
 # June in the machine room
 
+[Start June’s private Shipping gallery](../museum/GALLERY.md) with the renderer and receiver in parallel, local voice and guided walking.
+
 June is an opt-in Microsoft Rocketbox operator in the existing LONGVIEW stage. The mannequin remains the default. This path requires no private MetaHuman export.
 
 1. Prepare June.glb with Companion-Avatar's `scripts/bay07-operator.py` or use `Assets/Apps/Avatar/Bay07/June.glb` from the matching companion-unity scene.
