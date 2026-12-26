@@ -14,6 +14,8 @@
 </p>
 
 
+[Run the four-decade computer museum with June](Deployment/museum/README.md) in a private Unreal Editor simulation. Explore sixteen stations offline or ask the live guide through the local Companion Avatar bridge.
+
 ## How it fits together
 
 Unreal C++ subsystems connect the chat backend to cognition, speech, emotion and face animation; the same authored project can run natively or stream from a Linux host.

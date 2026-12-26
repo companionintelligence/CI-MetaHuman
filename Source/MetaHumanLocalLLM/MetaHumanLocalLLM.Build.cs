@@ -1,8 +1,6 @@
 using UnrealBuildTool;
 
-// Thin primary game module. A code-based UE project needs one primary game module; all the
-// actual companion functionality lives in the reusable CICompanion plugin, which a second
-// Unreal project in the monorepo can enable independently.
+// The primary game hosts the optional museum. Other projects can still use CICompanion on its own.
 public class MetaHumanLocalLLM : ModuleRules
 {
 	public MetaHumanLocalLLM(ReadOnlyTargetRules Target) : base(Target)
@@ -14,7 +12,7 @@ public class MetaHumanLocalLLM : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
-			"CICompanion"
+			"CICompanion", "HTTP", "Json", "Slate", "SlateCore", "InputCore", "RHI", "ProceduralMeshComponent"
 		});
 
 		// The licence and attributions travel with every package, staged as loose (NonUFS) files
