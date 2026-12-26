@@ -24,6 +24,9 @@ button{border:1px solid #b2fcee;font:inherit;cursor:pointer}
 const video = document.querySelector('video')
 const statusLine = document.querySelector('p')
 const button = document.querySelector('button')
+const params = new URLSearchParams(location.search)
+const fast = params.get('FastStart') === '1' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+const verifyMedia = params.get('VerifyMedia') === '1'
 const marks = window.juneTiming = {}
 const mark = name => { marks[name] ??= performance.timeOrigin + performance.now() }
 mark('script')
@@ -32,10 +35,52 @@ const rtc = new RTCPeerConnection({iceServers: [], bundlePolicy: 'max-bundle'})
 const media = new MediaStream()
 const send = (type, data) => { if (!closed) ws.send(JSON.stringify({type, ...data})) }
 let queue = Promise.resolve(), closed = false, subscribed = false, poll
+let checking = false, playing = false, provisional, checkTimer
+// No recording or extra audio graph. This viewer plays the WebRTC tracks in
+// one native media element. Wait for unmuted playback as well as both codecs.
+async function snapshot() {
+  const sampled = performance.now()
+  const report = await rtc.getStats()
+  const inbound = Array.from(report.values()).filter(row => row.type === 'inbound-rtp')
+  const tracks = kind => inbound.filter(row => (row.kind || row.mediaType) === kind)
+  const audio = tracks('audio'), picture = tracks('video')
+  if (audio.length !== 1 || picture.length !== 1) return
+  const codec = row => report.get(row.codecId)?.mimeType?.toLowerCase()
+  if (codec(audio[0]) !== 'audio/opus' || !(audio[0].packetsReceived > 0) ||
+      codec(picture[0]) !== 'video/h264' || !(picture[0].framesDecoded > 0) ||
+      picture[0].frameWidth !== 1920 || picture[0].frameHeight !== 1080) return
+  return sampled
+}
+async function checkPlayback() {
+  if (closed || marks.ready || checking || !playing || !marks.frame) return
+  checking = true
+  try {
+    let sampled = await provisional
+    provisional = undefined
+    if (closed) return
+    if (sampled == null || performance.now() - sampled > 250) sampled = await snapshot().catch(() => undefined)
+    if (closed) return
+    if (sampled != null && performance.now() - sampled <= 250 &&
+        !video.paused && !video.muted && video.volume > 0 &&
+        media.getAudioTracks().some(t => t.readyState === 'live' && !t.muted && t.enabled !== false) &&
+        media.getVideoTracks().some(t => t.readyState === 'live' && !t.muted && t.enabled !== false)) {
+      mark('ready')
+      clearTimeout(expiry)
+      statusLine.hidden = true
+      video.controls = true
+      return
+    }
+    checkTimer = setTimeout(checkPlayback, 60)
+  } finally { checking = false }
+}
+if (verifyMedia) video.addEventListener('loadeddata', () => {
+  if (!closed) provisional = snapshot().catch(() => undefined)
+}, {once:true})
 const stop = () => {
   if (closed) return
   closed = true
   clearTimeout(poll)
+  clearTimeout(checkTimer)
   clearTimeout(expiry)
   ws.close()
   rtc.close()
@@ -62,13 +107,17 @@ rtc.onicecandidate = ({candidate}) => { if (candidate && !closed) send('iceCandi
 async function play() {
   try {
     await video.play()
-    if (!closed) button.hidden = true
+    if (!closed) {
+      playing = true
+      button.hidden = true
+      if (verifyMedia) checkPlayback()
+    }
   } catch {
     if (!closed) { clearTimeout(expiry); button.hidden = false }
   }
 }
 button.onclick = () => {
-  if (!marks.frame) {
+  if (verifyMedia ? !marks.ready : !marks.frame) {
     clearTimeout(expiry)
     expiry = setTimeout(retry, 20000)
   }
@@ -84,7 +133,14 @@ rtc.ontrack = ({track, receiver}) => {
   track.onended = retry
   if (track.kind === 'video') {
     video.requestVideoFrameCallback(() => {
+      if (closed) return
       mark('frame')
+      if (verifyMedia) {
+        statusLine.textContent = 'Checking video and audio…'
+        video.controls = true
+        checkPlayback()
+        return
+      }
       clearTimeout(expiry)
       if (!closed) { statusLine.hidden = true; video.controls = true }
     })
@@ -99,8 +155,9 @@ async function receive(msg) {
     case 'streamerList':
       if (subscribed) return
       clearTimeout(poll)
+      if (!Array.isArray(msg.ids)) return retry()
       if (!msg.ids.length) {
-        poll = setTimeout(() => { if (!subscribed) send('listStreamers') }, 120)
+        poll = setTimeout(() => { if (!subscribed) send('listStreamers') }, fast && performance.now() < 2100 ? 35 : 120)
         return
       }
       if (msg.ids.length !== 1) return retry()
@@ -117,9 +174,9 @@ async function receive(msg) {
       mark('offer')
       await rtc.setRemoteDescription({type:'offer', sdp:msg.sdp})
       for (const t of rtc.getTransceivers()) t.direction = 'recvonly'
-      const params = new URLSearchParams(location.search)
-      const required = params.has('RequireCodec')
-      const codec = required ? params.get('RequireCodec') : params.get('PreferredCodec') || 'H264'
+      const required = params.has('RequireCodec') || verifyMedia
+      const codec = params.get('RequireCodec') ?? (verifyMedia ? 'H264' : params.get('PreferredCodec') || 'H264')
+      if (verifyMedia && codec !== 'H264') return retry()
       const vt = rtc.getTransceivers().find(t => t.receiver.track.kind === 'video')
       if (vt?.setCodecPreferences && ['H264','VP8'].includes(codec)) {
         const codecs = RTCRtpReceiver.getCapabilities('video').codecs
