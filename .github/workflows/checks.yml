@@ -58,6 +58,11 @@ jobs:
       - name: Check the isolated Linux staging tree
         run: python Scripts/test_stage_runtime.py
 
+      - name: Check museum runtime, local voice transport and receive-only player
+        run: |
+          python -B -m unittest discover -s Deployment/museum
+          node --test Deployment/pixelstreaming/test_june_receiver.mjs
+
       - name: Byte-compile every script
         run: python -m compileall -q Deployment Scripts
 

@@ -11,6 +11,8 @@ Run an optional private desktop tour in Unreal Editor game mode. The four decade
 
 Use **Room** to return to June. **Next exhibit** and **Previous** focus the camera and display the exhibit notes. Select a decade to start a fresh conversation. The action button switches to that room's interactive machine. In offline mode, type a machine name and press Enter to jump to it.
 
+See [Linux NVENC and Shipping scope](../pixelstreaming/JUNE-NVENC.md) for the standard Linux Shipping gallery, its optional local voice and walking bridge, and the separate private QA instrumentation.
+
 ## Create a private staging copy
 
 Use a clean checkout. The steps below use UE 5.8 on Linux, Blender 5 and Python 3. Set `UE` to the engine root and `WORK` to a new directory outside the checkout. Set `AVATAR` to the Companion Avatar checkout with the museum export tools and `JUNE` to the prepared June.glb for which you have rights. Start the Avatar development server on loopback and install its Playwright Chromium dependency first.
@@ -60,3 +62,180 @@ python3 Deployment/museum/assemble.py "$WORK/project/Saved/Museum" "$WORK/Unreal
 ```
 
 The FFmpeg helper aligns audio with each reply, requires four complete takes and refuses to replace an existing movie. Check the images, audio and answers before sharing any footage. Treat the generated map, room data, June assets and captured audio as private. This workflow excludes cooked builds, device and headset validation, redistribution and any release licence determination.
+
+## Optional native strand preview
+
+Use an isolated SM6 desktop build and the gallery described above. June's three styles need original, compatible Alembic curves provided separately. The guide remains unchanged when no style is selected. Unsupported styles, a missing asset or a renderer below SM6 keep the original mesh. The three keys are `bob`, `pony` and `waves`.
+
+The exporter checks the known June topology before trimming the rear hair islands on a separate copy. It retains the lashes and expression shapes. Each groom uses centimetres, with its origin at June's Head joint. In the Alembic file X points toward June's face, Y follows the GLB's X and Z points up. Import reflects X for this gallery. Keep the groom at unit scale even when June's animated FBX requires metre compensation.
+
+Run in a new staging directory with `HAIR` pointing at the three validated Alembic files. The normal guide and gallery should already exist.
+
+```sh
+mkdir -p "$WORK/hair-author/Content"
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 \
+  --python Deployment/bay07/export_june.py -- "$JUNE" "$WORK/hair" --groom
+cp "$HAIR/bob.abc" "$HAIR/pony.abc" "$HAIR/waves.abc" "$WORK/hair/"
+printf '%s\n' '{"FileVersion":3,"Plugins":[{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"HairStrands","Enabled":true},{"Name":"AlembicHairImporter","Enabled":true}]}' > "$WORK/hair-author/Author.uproject"
+MHLLM_JUNE_DIR="$WORK/hair" "$EDITOR" "$WORK/hair-author/Author.uproject" \
+  -nullrhi -unattended -nosound -ExecCmds="Interchange.FeatureFlags.Import.FBX 0" \
+  -ExecutePythonScript="$PWD/Deployment/museum/author_hair.py"
+cp -R "$WORK/hair-author/Content/JuneMuseum/Hair" "$WORK/project/Content/JuneMuseum/"
+```
+
+For a private Linux Development cook, use `SF_VULKAN_SM6` instead of `SF_VULKAN_SM5` only in the scratch project's Linux settings. Enable `r.SkinCache.CompileShaders=True` and `r.HairStrands.Strands=True`. Add the following packaging entries in the scratch project's existing `[/Script/UnrealEd.ProjectPackagingSettings]` section. Import everything before the cook starts so the asset registry contains the style packages.
+
+```ini
++DirectoriesToAlwaysCook=(Path="/Game/JuneMuseum")
++DirectoriesToAlwaysCook=(Path="/HairStrands/Emitters")
++DirectoriesToAlwaysStageAsNonUFS=(Path="MuseumData")
+```
+
+Reimport the grooms in a clean staging project with the current `author_hair.py` and recook. The museum attaches a unit-scale GroomComponent at the Head socket. The attachment uses no skinned GroomBindingAsset. The updated single-group grooms use Niagara Cosserat rods with five substeps, eight iterations, zero guide smoothing, bend stiffness 0.3 and a collision radius parameter of 0.001. The forces are tuned to retain the silhouette of the pre-shaped guides, with reduced gravity (−70 cm/s²), a 95 cm/s lateral breeze and no strand viscosity.
+
+A separate, transient physics asset uses seven spheres attached to Head, Neck and Spine2. Both center and radius are converted through the reference pose so a 100× FBX scale cannot inflate the collider. A null physics asset can cause Niagara to inherit the full skeletal ragdoll. For a contact-free control we explicitly supply an empty asset. Older non-rod assets use the previous whole-groom spring until reimported. Look for `rods=1 simulation=1 spheres=7` and `spring=0` on the MUSEUM_HAIR log line for the new path.
+
+### Matching before and after takes
+
+Run the following in a separate development process per style and decade. Set `GAME` to the staged game executable. Use a fresh, private output directory for each take. The reel disables the museum panel, uses a fixed 30 Hz clock and exits after 240 frames. The PSO setting helps on cold starts where the first frames might otherwise render before June's body material is ready.
+
+```sh
+for pair in 0-stock 0-bob 1-stock 1-pony 2-stock 2-waves; do
+  folder="$WORK/takes/$pair"
+  mkdir -p "$folder"
+  MHLLM_COMPANION=0 MHLLM_MUSEUM_LIVE=0 MHLLM_OPENING_SHOT=0 \
+    "$GAME" /Game/JuneMuseum/Gallery -JuneMuseum -MuseumHairReel \
+      -MuseumRoom="${pair%-*}" -MuseumHair="${pair#*-}" -UserDir="$folder" -SaveToUserDir \
+      -RenderOffscreen -vulkan -sm6 -NoHMD -NoSound -unattended -DisableAllScreenMessages \
+      -Windowed -ForceRes -ResX=960 -ResY=960 -NoVSync "-ini:Engine:[SystemSettings]:r.PSOPrecaching=0" \
+      -ExecCmds="r.SetRes 960x960w,r.MotionBlurQuality 0,r.ScreenPercentage 100,r.HairStrands.LODMode 0,r.AntiAliasingMethod 2"
+  mkdir -p "$WORK/pairs"
+  ln -s "$folder/Saved/Hair" "$WORK/pairs/$pair"
+done
+python3 Deployment/museum/compare_hair.py "$WORK/pairs" "$WORK/June-comparison.mp4"
+```
+
+Inspect the first frame and both profiles of each take. Assembly requires FFmpeg with drawtext and libx264, rejects missing frames, and leaves existing output files intact. The preview adds no recorded speech or music. Keep the source models, generated assets, binaries and captures private.
+
+### Isolating strand physics and contact
+
+Use the same Development command, including `-MuseumHairReel`, with each row below. Give the left and right takes separate user directories. Append the common flags to both takes and the last column to the left take alone. The short take saves 120 frames. The cyan sphere is a development-only witness with a 3.6 cm radius beside the left ear.
+
+| Pair | Room | Hair | Common flags | Left only |
+| --- | --- | --- | --- | --- |
+| bob | 0 | bob | | `-MuseumHairRigid` |
+| pony | 1 | pony | | `-MuseumHairRigid` |
+| waves | 2 | waves | | `-MuseumHairRigid` |
+| contacts | 3 | waves | `-MuseumHairShort` | `-MuseumHairNoContact` |
+| probe | 3 | bob | `-MuseumHairShort -MuseumHairProbe` | `-MuseumHairGhost` |
+
+Link each take's `Saved/Hair` to its pair name suffixed with `-L` or `-R` in a fresh directory, for example `bob-L`. Run `python3 Deployment/museum/compare_hair.py --physics "$WORK/physics-pairs" "$WORK/physics.mp4"`. Check matching MUSEUM_REEL head positions every 60 frames before interpreting the results. Expect matching camera turns in the style pairs, a change at the shoulders with body contacts enabled, then hair deflection around the marker. In the probe pair both sides draw the marker, but only the right adds its collider to the seven body volumes. These controls show visible contact response. They cannot rule out clipping in every pose.
+
+### Measure a real-time turn
+
+A Development build accepts `-MuseumHairBenchmark -MuseumHairSeconds=16` instead of
+`-MuseumHairReel`. Use the same hair name, room and resolution for both passes and
+add `-MuseumHairRigid` only to the control. Supply separate user directories and use
+`-NoVSync -ExecCmds="t.MaxFPS 0,r.VSync 0,r.ScreenPercentage 100"`. Disable frame
+smoothing. The camera and guide repeat the same eight-second turn using elapsed time.
+
+The first eight seconds include a profile and a forward still. After that warm-up
+the game buffers wall intervals and UE GPU frame timings independently. Only after
+the run ends does it write `Saved/Hair/frame.csv` and `Saved/Hair/gpu.csv`.
+GPU interval counts can differ slightly at the sample boundaries. A disjoint
+GPU history, fixed-step clock or missing timing data invalidates the result.
+
+For a Linux NVIDIA host, the following commands run both passes serially and
+summarize the measured windows. Use a packaged Development executable with
+all three prepared grooms. Set the time zone to the one used by nvidia-smi.
+
+```sh
+bash Deployment/museum/benchmark_hair.sh "$BIN" "$WORK/waves-rigid" waves rigid 16 1280x720
+bash Deployment/museum/benchmark_hair.sh "$BIN" "$WORK/waves-rods" waves rods 16 1280x720
+python3 Deployment/museum/benchmark_hair.py --timezone "$TZ" "$WORK/waves-rigid" "$WORK/waves-rods"
+```
+
+This measures the offscreen scene without audio, encoder, readbacks or a headset in the timed window.
+The device counters include memory used by other processes. Keep the raw captures private.
+
+### Live speech and Pixel Streaming profiling
+
+The optional `-MuseumHairStream` mode runs the Development museum in real time with
+a moving camera, guide turns and a private procedural audio source. Add
+`-MuseumStride` to enable the [aisle walk](#aisle-walk). The host supplies only
+synthesized guide speech. Keep the visitor and their credentials on the
+client. Use a private signalling deployment, a private ICE path and a fresh
+application-owned directory per process.
+
+Launch the staged build with a cooked gallery and hair. Keep the control and
+simulation runs at the same frame cap, resolution and room. Add
+`-MuseumHairRigid` to the control command only.
+
+```sh
+umask 077
+RUN=$(mktemp -d)
+echo "$RUN"
+SDL_AUDIODRIVER=dummy "$BIN" /Game/JuneMuseum/Gallery -JuneMuseum \
+  -MuseumRoom=2 -MuseumHair=waves -MuseumHairStream -UserDir="$RUN" -SaveToUserDir \
+  -RenderOffscreen -vulkan -sm6 -AudioMixer -NoHMD -noxr -Unattended -NoVSync \
+  -NoSplash -ForceRes -ResX=1920 -ResY=1080 -Windowed -DisableAllScreenMessages \
+  -PixelStreamingConnectionURL=ws://127.0.0.1:8888 -PixelStreamingEncoderCodec=VP8 \
+  -PixelStreamingWebRTCDisableReceiveAudio=true -PixelStreamingWebRTCFps=30 \
+  -ExecCmds="r.ScreenPercentage 100,r.HairStrands.LODMode 0,t.MaxFPS 60"
+```
+
+Connect a player with VP8 preferred and confirm decoded video size, video RTP and
+Opus audio. The receiving browser's measured frame rate is separate from the
+renderer cap. With the game running, pass its private `-UserDir` to the local
+[POSIX speech feeder](feed_hair.py). Run this from a second shell on the renderer,
+or stream lines to its standard input over SSH. The helper opens no network port.
+
+```sh
+python3 -u Deployment/museum/feed_hair.py "$RUN"
+```
+
+- Write one JSON object per line. Send `{"action":"start"}` to start a measurement
+  after the player connects. Wait for shader compilation and stream warm-up first.
+- Send `{"pcm":"…"}` with base64 of actual mono 24 kHz signed little-endian 16-bit
+  PCM, without a WAV header. Each decoded chunk must be at most ten seconds long.
+  Send phrases as they arrive and keep less than 30 seconds queued. The reply
+  acknowledges publication in the inbox. Confirm consumption through the game
+  log and independently measure audible onset on the receiving client.
+- Send `{"action":"stop"}` after speech finishes. Each window saves wall and GPU
+  timings under `Saved/Window-NN`. The window automatically ends after 120 seconds.
+  Send `{"action":"quit"}` after the last recording to shut the renderer down.
+  Check `MUSEUM_STREAM`, `MUSEUM_PCM`, `MUSEUM_MIX` and `MUSEUM_BENCH` logs for
+  markers, observed mixer progress, dropped GPU timing samples and save results.
+- The jaw follows speech amplitude with a short allowance for mixer buffering.
+  The jaw count measures active game frames, not phoneme alignment. Consumed
+  fragments are removed. If interrupted, protect the run directory as private
+  until any remaining audio fragments have been removed.
+
+### Aisle walk
+
+Use `-MuseumStride` together with `-MuseumHairStream` and one cooked June
+groom (`-MuseumHair=bob`, `-MuseumHair=pony` or `-MuseumHair=waves`). This is
+a choreographed walk on the level floor of the four galleries. It assumes
+June’s bone names, bind scale and the clear central aisle.
+
+The start marker resets the movement clock. June listens for 1.15 seconds,
+takes ten alternating steps over 3.24 metres and stops at 7.55 seconds.
+The camera moves from a full figure to a conversational view between 7.65
+and 11.35 seconds. Send voice as soon as phrases are ready. The step clock
+continues independently of speech. Let the last phrase finish before stopping.
+
+The game evaluates June’s source pose, solves thigh and calf rotation against
+fixed foot stations and projects a soft contact patch under each boot. The
+groom follows the resulting head socket. Each `MUSEUM_STRIDE t=` line samples
+the actual root, head, left ankle and groom anchor every 60 game frames.
+Retain the entire line when collecting a log. For a complete visit, run
+
+```sh
+python3 Deployment/museum/check_stride.py take.log --window 1
+```
+
+Check the sampled root travel, ankle excursion relative to the body and
+distance between head and groom anchor. Sparse samples cannot establish foot
+lock throughout a stance or detect individual strand intersections. Review
+the received video at half speed as well, especially the steps, stop and
+transition to close framing. This diagnostic reads game logs only.

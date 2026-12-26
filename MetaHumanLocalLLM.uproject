@@ -12,6 +12,15 @@
 	],
 	"Plugins": [
 		{
+			"Name": "HairStrands",
+			"Enabled": true
+		},
+		{
+			"Name": "AlembicHairImporter",
+			"Enabled": true,
+			"TargetAllowList": ["Editor"]
+		},
+		{
 			"Name": "ProceduralMeshComponent",
 			"Enabled": true
 		},
@@ -28,6 +37,34 @@
 			"Name": "PythonScriptPlugin",
 			"Enabled": true,
 			"Optional": true
+		},
+		{
+			"Name": "AVCodecsCore",
+			"Enabled": true,
+			"PlatformAllowList": [
+				"Linux"
+			],
+			"TargetAllowList": [
+				"Game"
+			],
+			"TargetConfigurationAllowList": [
+				"Development",
+				"Shipping"
+			]
+		},
+		{
+			"Name": "NVCodecs",
+			"Enabled": true,
+			"PlatformAllowList": [
+				"Linux"
+			],
+			"TargetAllowList": [
+				"Game"
+			],
+			"TargetConfigurationAllowList": [
+				"Development",
+				"Shipping"
+			]
 		},
 		{
 			"Name": "PixelStreaming2",

@@ -7,6 +7,10 @@ see the sibling repositories' `CREDITS.md` for the projects the platform
 depends on, and [NOTICE.md](NOTICE.md) for anything vendored here.
 
 <!-- hand-authored: do not regenerate this section -->
+## June in the optional computer museum
+
+The June import tools target Microsoft Rocketbox Female Adult 07 and a frame of `idle_breathe`, converted by [ch-bas/rocketbox-threejs](https://github.com/ch-bas/rocketbox-threejs) v0.1.3. Copyright © 2020 Microsoft. See the [MIT license and adaptation notes](NOTICE.md#night-shift-operator). The optional scalp export trims disconnected hair islands to fit separately supplied Alembic grooms.
+
 ## 3D assets in the machine-room set
 
 `Deployment/author_diorama.py` builds the 1979 machine room from eight prop GLBs, placed 14 times

@@ -7,6 +7,22 @@ public class MetaHumanLocalLLM : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		PrivateDependencyModuleNames.AddRange(new string[] { "HairStrandsCore", "PhysicsCore" });
+		if (Target.Platform == UnrealTargetPlatform.Linux && Target.Type == TargetType.Game &&
+            (Target.Configuration == UnrealTargetConfiguration.Development || Target.Configuration == UnrealTargetConfiguration.Shipping))
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "AVCodecsCore", "NVENC", "CUDA" });
+			PrivateDefinitions.Add("JUNE_NVENC_STAGE=1");
+			// A private, disposable QA build can exercise a real Shipping renderer.
+			// No PCM file reader, camera tests, or telemetry in regular Shipping packages.
+			if (Target.Configuration == UnrealTargetConfiguration.Shipping)
+			{
+				string OptIn = System.IO.Path.Combine(ModuleDirectory, "PrivateMuseumQA.local");
+				ExternalDependencies.Add(OptIn);
+				if (System.IO.File.Exists(OptIn))
+					PrivateDefinitions.Add("JUNE_MUSEUM_SHIPPING_QA=1");
+			}
+		}
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core",
