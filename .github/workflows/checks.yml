@@ -46,8 +46,8 @@ jobs:
 
       # Syntax errors and the pyflakes rules: undefined names, unused variables, broken imports.
       # Most of these scripts run inside Unreal's embedded Python 3.11, hence the target version.
-      # F401 (unused import) is ignored only until its three existing hits are deleted --
-      # kokoro-align/app.py (io), metahuman/01_import_and_api_probe.py (os), test_import.py (os) --
+      # F401 (unused import) is ignored only until its two existing hits are deleted --
+      # kokoro-align/app.py (io), metahuman/01_import_and_api_probe.py (os) --
       # after which drop the --ignore.
       - name: Ruff
         run: >-
@@ -60,6 +60,7 @@ jobs:
 
       - name: Check museum runtime, local voice transport and receive-only player
         run: |
+          python -B -m unittest discover -s Deployment
           python -B -m unittest discover -s Deployment/museum
           node --test Deployment/pixelstreaming/test_june_receiver.mjs
 
