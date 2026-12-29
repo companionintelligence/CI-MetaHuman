@@ -241,3 +241,19 @@ distance between head and groom anchor. Sparse samples cannot establish foot
 lock throughout a stance or detect individual strand intersections. Review
 the received video at half speed as well, especially the steps, stop and
 transition to close framing. This diagnostic reads game logs only.
+
+## Pack the four visitors
+
+Use this optional variant in a fresh staging directory before building and cooking the stand-alone Linux gallery. The regular project descriptor stays unchanged. Use the same staged descriptor for the game and the cook. A game linked with optional camera calibration plugins can require shaders absent from a lighter cook.
+
+Set `AVATAR` to a trusted local checkout of Open Companion Avatar with its pinned Node dependencies installed. The [pose exporter](guest_pose.mjs) uses that checkout's Three.js and meshopt decoder and requires FFmpeg with WebP decoding. It reads only the specified Rocketbox models and idle clips. The new assembly reuses the gallery's existing display materials.
+
+```sh
+set -eu
+mkdir "$WORK/visitors"
+node Deployment/museum/guest_pose.mjs "$AVATAR" "$WORK/visitors"
+python3 Deployment/museum/stage_editor.py MetaHumanLocalLLM.uproject "$P" --gallery
+python3 Deployment/museum/pack.py "$WORK/export" "$WORK/project/Content/MuseumData" "$WORK/visitors"
+```
+
+The [Microsoft licence](../../NOTICE.md#night-shift-operator) covers these models. Retain all notices when staging. No converted assets belong in this source repository. Follow the [private operator walkthrough](GALLERY.md#invite-a-museum-guest) to test all four active displays and interruption.

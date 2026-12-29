@@ -90,3 +90,35 @@ fails, free memory falls below 192 MiB or seven consecutive samples fall below
 375 MiB. The temporary settings directory is removed on normal shutdown. A GPU
 headroom check does not reserve memory. Verify hardware encoding, playback and
 audible latency separately before a deployment.
+
+## Invite a museum guest
+
+The optional [guest export](README.md#pack-the-four-visitors) gives the operator one local visitor per room. Start the standard Linux gallery as above. For an independently managed game, connect [live_feed.py](live_feed.py) with the correct PID and era. Keep one connection open for the entire visit. The visitor stays local and does not require a second model.
+
+| Era | Guest | Target | Machine |
+| --- | --- | --- | --- |
+| 60 | Alma | `tape` | IBM 2401 |
+| 70 | Vern | `altair` | Altair 8800 |
+| 80 | Des | `amiga` | Amiga 500 |
+| 90 | Pia | `imac` | iMac G3 |
+
+**Producer workflow.** Wait for `READY` and send `{"museum":"observe"}`. Read `visit`, `revision`, `guest` and `target` from the current response. Only the operator or a final, unambiguous visitor command should select an action. Never pass model text, interim recognition or a saved command from another connection to the control channel. Machine names, guest identity and coordinates come from the selected room. The relay binds requests to June and validates the guest and target pair.
+
+For a fresh 1960s visit at revision 1, use the following messages. Send them individually, using the revision returned by the previous operation. Poll `result` on the show request while the status is `approaching`. Polling at 5–10 Hz leaves room for sound packets. A request for a result can also recover a missed reply.
+
+```jsonl
+{"museum":"observe"}
+{"museum":"invite","visit":1,"revision":1,"request":1,"turn":1,"guest":"Alma","target":"tape"}
+{"museum":"show","visit":1,"revision":2,"request":2,"turn":2,"guest":"Alma","target":"tape"}
+{"museum":"result","visit":1,"request":2}
+{"museum":"ask","visit":1,"revision":4,"request":3,"turn":3,"guest":"Alma","target":"tape"}
+```
+
+The game sends `completed` only after verification of the requested operation. During a demonstration it checks the room, marker, guide, guest, hand reach, visibility trace and machine display on the game thread. A successful show includes the invited witness only if the visitor was visible and within four metres with a clear trace. This is a simulation of visibility. It does not measure eye gaze, and the trace only sees collision-enabled geometry.
+
+- Use the producer's reply UI for `speaker` and `line`. The receiver remains a video and audio viewer. The guide's speech channel accepts authorized 24 kHz PCM independently. A guest is a posed mesh with a breathing motion and a small turn, without facial animation. Do not send guest speech to June's mouth.
+- `show` can also finish as `failed`, `refused` or `cancelled`. Do not credit those results. A retry with identical fields returns the prior result and cannot operate the machine twice. Play a line only once per visit and request. Use positive, increasing 32-bit signed request IDs and a positive turn ID. The 128-entry reply cache protects the pending action. Retired IDs remain stale.
+- Test interruption by sending `{"action":"stop"}` before the guide touches the switch. This stops speech and cancels the walk. Query request 2 again, then ask the guest using the latest revision. The guest should report no demonstration. Stopping after contact preserves the verified change. `{"museum":"stop",...}` also accepts the full action fields and allows a stale revision in the current visit.
+- Use `dismiss` in place of `invite` to remove the guest. Reinviting during this visit preserves their witnessed fact. A room change or connection loss clears that knowledge. An older room pack without visitors refuses invitations. The original voice commands still work.
+
+Run `python3 -B -m unittest discover -s Deployment/museum` for the [host contract](visit_test.cpp), [producer checks](test_visit.py) and [pack tests](test_pack.py). Test the game and the visible stream separately.

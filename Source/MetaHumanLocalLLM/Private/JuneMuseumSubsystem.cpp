@@ -141,6 +141,9 @@ struct FJuneStride
     static constexpr int32 Count = 10;
     double Time = 0., Phase = 0., Travel = 0., Weight = 0., Support = 0.;
     int32 Evaluations = 0;
+    int32 Steps = Count;
+    double Reach = 0.;
+    FVector Key = FVector::ZeroVector;
     bool bReported = false;
     bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("MuseumStride"));
 
@@ -199,6 +202,8 @@ struct FJuneStride
 
     void Follow(double Clock, AActor& Owner, ACameraActor& Lens)
     {
+        Steps = Count;
+        Reach = 0.;
         Time = Clock;
         Phase = FMath::Clamp((Clock - 1.15) / .64, 0., double(Count));
         const double Left = Count - Phase;
@@ -227,12 +232,12 @@ struct FJuneStride
     // and closing steps are half strides. Leave a double-support interval.
     double FootStation(int32 Side, double& Swing) const
     {
-        const int32 Beat = FMath::Min(Count - 1, FMath::FloorToInt(Phase));
+        const int32 Beat = FMath::Min(Steps - 1, FMath::FloorToInt(Phase));
         Swing = 0;
         if (Beat % 2 != Side) return Beat * Step;
         Swing = FMath::Clamp((Phase - Beat - .063) / .874, 0., 1.);
         return Step * FMath::Lerp(double(FMath::Max(Beat - 1, 0)),
-            double(FMath::Min(Beat + 1, Count - 1)), Ease(Swing));
+            double(FMath::Min(Beat + 1, Steps - 1)), Ease(Swing));
     }
 
     // Work in the June mesh's component axes (+Y forward) after the source
@@ -308,6 +313,39 @@ struct FJuneStride
             Rotate(Mesh.GetBoneIndex(Side ? TEXT("RightForearm") : TEXT("LeftForearm")),
                 FQuat(Across, .075 + .085 * FMath::Max(0., Arm)));
         }
+        // Rotate the nearer arm in component space toward the authored key.
+        // The contact check below still requires the wrist to actually arrive.
+        if (Reach > 0.)
+        {
+            // Desk keyboards sit well below June’s shoulder. Hinge the spine
+            // forward before solving the arm, keeping both feet planted.
+            const double Lean = (Key.Z < 100. ? .56 : .17) * Reach;
+            Rotate(Mesh.GetBoneIndex(TEXT("Spine")), FQuat(Across, -Lean));
+            Rotate(Mesh.GetBoneIndex(TEXT("Neck")), FQuat(Across, .31 * Lean));
+            const FVector To = Mesh.GetComponentTransform().InverseTransformPosition(Key);
+            const int32 Left = Mesh.GetBoneIndex(TEXT("LeftArm"));
+            const int32 Right = Mesh.GetBoneIndex(TEXT("RightArm"));
+            if (!Bones.IsValidIndex(Left) || !Bones.IsValidIndex(Right)) return;
+            const bool UseLeft = FVector::DistSquared(Bones[Left].GetLocation(), To) <
+                FVector::DistSquared(Bones[Right].GetLocation(), To);
+            const int32 Arm = UseLeft ? Left : Right;
+            const int32 Elbow = Mesh.GetBoneIndex(UseLeft ? TEXT("LeftForearm") : TEXT("RightForearm"));
+            const int32 Wrist = Mesh.GetBoneIndex(UseLeft ? TEXT("LeftHand") : TEXT("RightHand"));
+            if (!Bones.IsValidIndex(Elbow) || !Bones.IsValidIndex(Wrist)) return;
+            const FVector Shoulder = Bones[Arm].GetLocation();
+            const FVector Joint = Bones[Elbow].GetLocation();
+            const FVector Hand = Bones[Wrist].GetLocation();
+            const double Upper = (Joint - Shoulder).Size(), Lower = (Hand - Joint).Size();
+            const FVector Tip = FMath::Lerp(Hand, To, Reach);
+            const FVector Axis = (Tip - Shoulder).GetSafeNormal();
+            const double D = FMath::Clamp((Tip - Shoulder).Size(), FMath::Abs(Upper - Lower) + .001 / Scale,
+                Upper + Lower - .001 / Scale);
+            const double Along = (Upper * Upper - Lower * Lower + D * D) / (2. * D);
+            const FVector Bend = FVector::VectorPlaneProject(-Up - Ahead * .3, Axis).GetSafeNormal();
+            const FVector Mid = Shoulder + Along * Axis + Bend * FMath::Sqrt(FMath::Max(0., Upper * Upper - Along * Along));
+            Rotate(Arm, FQuat::FindBetweenVectors(Joint - Shoulder, Mid - Shoulder));
+            Rotate(Elbow, FQuat::FindBetweenVectors(Bones[Wrist].GetLocation() - Mid, Shoulder + Axis * D - Mid));
+        }
         if (!bReported)
         {
             JUNE_PROBE(Display, TEXT("MUSEUM_STRIDE enabled pelvis_cm=%.2f distance_cm=324"), Height);
@@ -321,6 +359,11 @@ struct FJuneStream
 {
 #if JUNE_LOCAL_VOICE
     FJuneLocalVoice Voice;
+    JuneVisit::Session Visit;
+    double WalkTime = 0., FinishTime = 0.;
+    int32 WalkRequest = 0, LastStop = 0;
+    FVector LastStation = FVector::ZeroVector, LastKey = FVector::ZeroVector;
+    bool bArrived = false;
     bool bPlaying = false;
     double SwitchAfter = 0.;
 #else
@@ -397,6 +440,157 @@ struct FJuneStream
 #endif
 
 #if JUNE_LOCAL_VOICE
+namespace
+{
+const TCHAR* WorkingId(int32 Room)
+{
+    static constexpr const TCHAR* Ids[] = {TEXT("tape"), TEXT("altair"), TEXT("amiga"), TEXT("imac")};
+    return Ids[Room];
+}
+
+// Gallery pack v1 stores at in centimetres but stand and use.hand retain
+// authored metres. Convert these two exactly once and bind to the room.
+bool StationFor(const TSharedPtr<FJsonObject>& Room, int32 Era, FVector& Mark, FVector& Key)
+{
+    if (!Room || Era < 0 || Era > 3 ||
+        Room->GetStringField(TEXT("id")) != FString::Printf(TEXT("museum-%ds"), 1960 + 10 * Era)) return false;
+    for (const auto& Value : Room->GetArrayField(TEXT("things")))
+    {
+        const auto Object = Value->AsObject();
+        if (Object->GetStringField(TEXT("id")) != WorkingId(Era)) continue;
+        const TSharedPtr<FJsonObject>* Stand = nullptr;
+        const TSharedPtr<FJsonObject>* Use = nullptr;
+        const TArray<TSharedPtr<FJsonValue>>* Hand = nullptr;
+        if (!Object->TryGetObjectField(TEXT("stand"), Stand) || !Object->TryGetObjectField(TEXT("use"), Use) ||
+            !(*Use)->TryGetArrayField(TEXT("hand"), Hand) || Hand->Num() != 3) return false;
+        const FVector V = VectorField(*Use, TEXT("hand"));
+        Key = FVector(-V.Z, V.X, V.Y) * 100.;
+        Mark = FVector(-100. * (*Stand)->GetNumberField(TEXT("z")), 100. * (*Stand)->GetNumberField(TEXT("x")), .15);
+        // Advance half a shoe on the aisle side of a desk. The keyboard
+        // is farther back than a front-panel switch.
+        if (Key.Z < 100.) Mark += (Key - Mark).GetSafeNormal2D() * 12.;
+        const double Gap = FVector::Dist2D(Mark, Key);
+        return !Key.ContainsNaN() && !Mark.ContainsNaN() && FMath::IsWithinInclusive(Gap, 35., 75.) &&
+            FMath::IsWithinInclusive(Key.Z, 75., 140.) && Mark.Size2D() < 300.;
+    }
+    return false;
+}
+}
+
+bool UJuneMuseumSubsystem::CanDemonstrate() const
+{
+    FVector Mark, Key;
+    if (!Guide.IsValid() || !Stand.IsValid() || !StationFor(Current, Era, Mark, Key)) return false;
+    bool Guest = false, Display = false;
+    for (const auto& Part : Parts)
+    {
+        if (!Part.Mesh.IsValid()) return false;
+        Guest |= Part.Kind == TEXT("guest");
+        Display |= Part.Drive == WorkingId(Era) && Part.Kind == TEXT("on");
+    }
+    return Guest && Display;
+}
+
+void UJuneMuseumSubsystem::ApproachExhibit()
+{
+    auto& S = *Stream;
+    auto& Walk = S.Stride;
+    const int32 Request = S.Visit.Pending();
+    FVector Mark, Key;
+    if (!StationFor(Current, Era, Mark, Key) || S.Visit.Room != Era ||
+        (Request && S.WalkTime > 0 && (!Mark.Equals(S.LastStation, .1) || !Key.Equals(S.LastKey, .1))))
+    {
+        S.Visit.Contact(S.Visit.Visit, Request, false, false, false);
+        Walk.Reach = 0.;
+        return;
+    }
+    S.LastStation = Mark;
+    S.LastKey = Key;
+    Walk.Key = Key;
+    // Each case faces an open aisle. Stand to one side, with the guest
+    // opposite and a clear path between the visitor and the switch.
+    const FVector Forward = Era == 3 ? FVector(FMath::Cos(.74), -FMath::Sin(.74), 0.) : FVector::ForwardVector;
+    const FVector Side(-Forward.Y, Forward.X, 0.);
+    // The VAX is taller than the line of sight from the aisle. Keep
+    // Vern at the end of the Altair desk and the lens clear of the cabinet.
+    const FVector Seat = Mark + Side * (Era == 1 ? 118. : 145.) - Forward * (Era == 1 ? 8. : 24.);
+    for (auto& Part : Parts)
+    {
+        if (Part.Kind != TEXT("guest") || !Part.Mesh.IsValid()) continue;
+        Part.Mesh->SetVisibility(S.Visit.Invited);
+        const FVector Look = FMath::Lerp(Mark, Key, S.bArrived ? .55 : .15);
+        const double Yaw = (Look - Seat).Rotation().Yaw + 180. + FMath::Sin(Age * 1.13) * 1.8;
+        Part.Mesh->SetWorldLocationAndRotation(Seat, FRotator(0., Yaw, 0.));
+        Part.Mesh->SetWorldScale3D(FVector(1., 1., 1. + .0015 * FMath::Sin(Age * 1.74)));
+    }
+    const double Dt = FMath::Clamp(double(GetWorld()->GetDeltaSeconds()), 0., .1);
+    if (Request) S.WalkTime += Dt;
+    if (S.bArrived) S.FinishTime += Dt;
+    Walk.Time = Age;
+    Walk.Steps = 5;
+    constexpr double Beat = .58;
+    const double Go = Beat * Walk.Steps;
+    Walk.Phase = FMath::Clamp(S.WalkTime / Beat, 0., double(Walk.Steps));
+    const double Remaining = Walk.Steps - Walk.Phase;
+    const double Full = Walk.Step * (Walk.Steps - 1);
+    Walk.Travel = Walk.Step * (Walk.Phase < 1 ? .5 * Walk.Phase * Walk.Phase :
+        Remaining < 1 ? Walk.Steps - 1 - .5 * Remaining * Remaining : Walk.Phase - .5);
+    Walk.Support = Request ? FMath::Sin(PI * Walk.Phase) : 0.;
+    Walk.Weight = Request ? Walk.Ease(Walk.Phase) * Walk.Ease(Remaining) : 0.;
+    Walk.Reach = Request ? Walk.Ease((S.WalkTime - Go + .05) / .52) :
+        S.bArrived ? 1. - Walk.Ease(S.FinishTime / .55) : 0.;
+    const FVector Origin = Mark - Forward * (Full - Walk.Travel);
+    const double Facing = Forward.Rotation().Yaw - 90. + 118. * Walk.Ease(S.FinishTime / 1.1);
+    Guide->GetOwner()->SetActorLocationAndRotation(Origin, FRotator(0., Facing, 0.));
+    const FVector Focus = Mark + Side * 67. + FVector(0., 0., 100.);
+    // Keep the lens over the central aisle, clear of the neighbouring printer.
+    const FVector Eye = Focus - Forward * (324. + (Full - Walk.Travel) * .64)
+        - Side * (Era == 3 ? 15. : Era == 1 ? 147. : 74.) + FVector(0.,0.,43.);
+    Camera->GetCameraComponent()->SetFieldOfView(68.f);
+    Camera->SetActorLocationAndRotation(Eye, (Focus - Eye).Rotation());
+}
+
+void UJuneMuseumSubsystem::VerifyExhibit()
+{
+    auto& S = *Stream;
+    FVector Mark, Key;
+    const bool Same = S.Visit.Room == Era && S.Visit.Invited && !bRunning && CanDemonstrate() &&
+        StationFor(Current, Era, Mark, Key) && Mark.Equals(S.LastStation, .1) && Key.Equals(S.LastKey, .1);
+    bool Applied = false, Seen = false;
+    if (Same && FVector::Dist2D(Guide->GetComponentLocation(), Mark) <= 4.)
+    {
+        const double Hand = FMath::Min(FVector::Dist(Guide->GetSocketLocation(TEXT("LeftHand")), Key),
+            FVector::Dist(Guide->GetSocketLocation(TEXT("RightHand")), Key));
+        // Wrist-to-contact allowance includes the length of June's fingers.
+        FCollisionQueryParams Params;
+        Params.AddIgnoredActor(Guide->GetOwner());
+        Params.AddIgnoredActor(Stand.Get());
+        const FVector Chest = Mark + FVector(0., 0., 128.);
+        if (Hand <= 24. && !GetWorld()->LineTraceTestByChannel(Chest, Key, ECC_Visibility, Params))
+        {
+            for (auto& Part : Parts)
+            {
+                if (Part.Kind == TEXT("guest") && Part.Mesh->IsVisible())
+                {
+                    const FVector Eyes = Part.Mesh->GetComponentLocation() + FVector(0., 0., 155.);
+                    Seen |= FVector::Dist(Eyes, Chest) <= 400. &&
+                        !GetWorld()->LineTraceTestByChannel(Eyes, Key, ECC_Visibility, Params);
+                }
+                if (Part.Drive != WorkingId(Era)) continue;
+                if (Part.Kind == TEXT("off")) Part.Mesh->SetVisibility(false);
+                if (Part.Kind == TEXT("on"))
+                {
+                    Part.Mesh->SetVisibility(true);
+                    Applied |= Part.Mesh->IsVisible() && Part.Mesh->IsRegistered();
+                }
+            }
+        }
+    }
+    S.Visit.Contact(S.Visit.Visit, S.WalkRequest, Same, Applied, Seen);
+    bRunning = S.Visit.Running;
+    S.bArrived = bRunning;
+}
+
 bool UJuneMuseumSubsystem::SwitchLiveRoom(int32 Index)
 {
     if (Index < 0 || Index > 3 || !Stand.IsValid()) return false;
@@ -445,6 +639,12 @@ bool UJuneMuseumSubsystem::SwitchLiveRoom(int32 Index)
     }
     if (Stream->Stride.bEnabled) Stream->Stride.AddContacts(*NextStand);
     Era = Index;
+    Stream->Visit.Enter(Index);
+    Stream->LastStop = 0;
+    Stream->WalkRequest = 0;
+    Stream->bArrived = false;
+    Stream->WalkTime = 0.;
+    bRunning = !CanDemonstrate();
     Age = 0;
     return true;
 }
@@ -479,6 +679,10 @@ void UJuneMuseumSubsystem::StreamHair()
         }
 #endif
         S.Origin = Now;
+#if JUNE_LOCAL_VOICE
+        S.Visit.Enter(Era);
+        S.LastStop = 0;
+#endif
         if (S.Stride.bEnabled && Stand.IsValid())
         {
             S.Stride.AddContacts(*Stand.Get());
@@ -491,7 +695,11 @@ void UJuneMuseumSubsystem::StreamHair()
             Guide->SetComponentSpaceTransformsDoubleBuffering(false);
             Guide->GetEditableComponentSpaceTransforms() = InitialPose;
         }
+#if JUNE_LOCAL_VOICE
+        bRunning = !CanDemonstrate();
+#else
         bRunning = true;
+#endif
         JUNE_PROBE(Display, TEXT("MUSEUM_STREAM ready audio=%d fixed=%d"), Speech.IsValid(), FApp::UseFixedTimeStep());
     }
 #if JUNE_LOCAL_VOICE
@@ -505,6 +713,7 @@ void UJuneMuseumSubsystem::StreamHair()
     }
     auto Stop = [&]()
     {
+        S.Visit.Interrupt();
         if (!S.bPlaying) return;
         S.bPlaying = false;
         S.Wave->ResetAudio();
@@ -515,7 +724,41 @@ void UJuneMuseumSubsystem::StreamHair()
     };
     if (S.bPlaying && Now - S.Origin >= 300.) Stop();
     const auto Event = S.Voice.Poll();
-    if (Event == FJuneLocalVoice::EMessage::Disconnected) Stop();
+    auto Leave = [&]()
+    {
+        Stop();
+        S.Visit.Enter(Era);
+        S.LastStop = 0;
+        S.WalkRequest = 0;
+        S.bArrived = false;
+        S.WalkTime = 0.;
+        bRunning = !CanDemonstrate();
+        for (auto& Part : Parts)
+            if (Part.Kind == TEXT("guest") && Part.Mesh.IsValid()) Part.Mesh->SetVisibility(false);
+    };
+    if (Event == FJuneLocalVoice::EMessage::Disconnected) Leave();
+    else if (Event == FJuneLocalVoice::EMessage::Visit)
+    {
+        const auto C = S.Voice.Command();
+        const int32 Before = S.Visit.Pending();
+        const int32 PriorRevision = S.Visit.Revision;
+        const auto Result = S.Visit.Perform(C, S.Stride.bEnabled && CanDemonstrate());
+        if (C.Action == JuneVisit::Op::Stop && Result.Outcome == JuneVisit::State::Completed &&
+            C.Request > S.LastStop)
+        {
+            S.LastStop = C.Request;
+            Stop();
+        }
+        if (C.Action == JuneVisit::Op::Invite && PriorRevision != S.Visit.Revision && S.Visit.Invited)
+            bRunning = S.Visit.Running;
+        if (!Before && S.Visit.Pending())
+        {
+            S.WalkRequest = S.Visit.Pending();
+            S.WalkTime = S.FinishTime = 0.;
+            S.bArrived = false;
+        }
+        if (!S.Voice.ReplyVisit(S.Visit, Result)) Leave();
+    }
     else if (Event != FJuneLocalVoice::EMessage::None)
     {
         bool Accepted = true;
@@ -542,7 +785,7 @@ void UJuneMuseumSubsystem::StreamHair()
             Accepted = S.bPlaying && S.Feed(MakeArrayView(S.Voice.Data(), S.Voice.Size()), Envelope);
             break;
         case FJuneLocalVoice::EMessage::Stop:
-            Accepted = S.bPlaying;
+            Accepted = S.bPlaying || S.Visit.Pending() != 0;
             Stop();
             break;
         default: break; // Initial handshake.
@@ -550,7 +793,7 @@ void UJuneMuseumSubsystem::StreamHair()
         if (!S.Voice.Reply(Accepted, S.JawFrames, S.Stride.Evaluations, FMath::RoundToInt(S.Stride.Travel * 10.),
                 Hair.IsValid() && Hair->IsSimulationEnable(0, 0), Era,
                 !Hair.IsValid() ? 0 : HairStyle == TEXT("bob") ? 1 : HairStyle == TEXT("pony") ? 2 : 3))
-            Stop();
+            Leave();
     }
     const bool Playing = S.bPlaying;
 #else
@@ -609,6 +852,10 @@ void UJuneMuseumSubsystem::StreamHair()
     Guide->SetMorphTarget(TEXT("jawOpen"), Mouth);
     if (S.Stride.bEnabled)
     {
+#if JUNE_LOCAL_VOICE
+        if (S.Visit.Directed) ApproachExhibit();
+        else
+#endif
         S.Stride.Follow(Playing && S.Stride.Evaluations > 0 ? Now - S.Origin : 0., *Guide->GetOwner(), *Camera.Get());
         // The subsystem ticks outside the normal skeletal tick group. Evaluate
         // synchronously before any socket, camera or Niagara reads this frame.
@@ -618,6 +865,9 @@ void UJuneMuseumSubsystem::StreamHair()
         const double HeadCm = Guide->GetSocketLocation(TEXT("Head")).Z - Guide->GetComponentLocation().Z;
         if (HeadCm > 1.3 && HeadCm < 1.7) Guide->SetWorldScale3D(FVector(100.));
         S.Stride.ProjectFeet(*Guide.Get());
+#if JUNE_LOCAL_VOICE
+        if (S.Visit.Pending() && S.Stride.Reach >= .999) VerifyExhibit();
+#endif
 #if !JUNE_LOCAL_VOICE
         if (B.Start && B.Times.Num() % 60 == 0)
             JUNE_PROBE(Display, TEXT("MUSEUM_STRIDE t=%.3f eval=%d tick=%d mesh=%s head=%s foot=%s hair=%s n=%d"),
@@ -717,7 +967,7 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
     Enter(FMath::Clamp(Start, 0, 3));
 #if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA
     // The Shipping gallery never reads input files or displays a chat panel.
-    bRunning = true;
+    bRunning = !Stream || !CanDemonstrate();
 #endif
     if (bHairReel || Stream)
     {
@@ -816,6 +1066,7 @@ bool UJuneMuseumSubsystem::Build()
             if (!Image) return false;
             Mesh->CreateDynamicMaterialInstance(0)->SetTextureParameterValue(TEXT("Image"), Image);
         }
+        if (Obj->GetStringField(TEXT("kind")) == TEXT("guest")) Mesh->SetVisibility(false);
         Parts.Add(FPart{Mesh, Obj->GetStringField(TEXT("kind")), Obj->GetStringField(TEXT("drive")), VectorField(Obj, TEXT("axis")).GetSafeNormal()});
     }
     return Reader.AtEnd() && !Reader.IsError();
@@ -1050,7 +1301,7 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
     Age += DeltaTime;
     for (auto& Part : Parts)
     {
-        if (Part.Kind.IsEmpty() || !Part.Mesh.IsValid()) continue;
+        if (Part.Kind.IsEmpty() || Part.Kind == TEXT("guest") || !Part.Mesh.IsValid()) continue;
         const bool Spin=Part.Kind==TEXT("spin");
         bool Show=bRunning;
         if (Part.Kind==TEXT("off")) Show=!bRunning;

@@ -19,6 +19,57 @@ MAX_LINE = 641000
 CHUNK = 60000
 
 
+# A room has exactly one guide, one invited guest and one interactive machine.
+# Bind the names on the trusted producer. Only numbers cross the process boundary.
+CAST = (("Alma", "tape", "tape drive"), ("Vern", "altair", "Altair"),
+        ("Des", "amiga", "Amiga"), ("Pia", "imac", "iMac"))
+VISIT = struct.Struct("<4B4i")
+RECEIPT = struct.Struct("<12i")
+OPS = ("observe", "invite", "show", "ask", "dismiss", "stop", "result")
+OUTCOMES = ("unknown", "approaching", "completed", "cancelled", "refused", "failed")
+REASONS = ("none", "stale", "busy", "absent", "unavailable", "blocked", "changed", "conflict", "interrupted")
+
+
+def number(value):
+    if type(value) is not int or not 0 < value < 2**31:
+        raise ValueError()
+    return value
+
+
+def visit_packet(message, era):
+    if not isinstance(message, dict) or era not in ERAS:
+        raise ValueError()
+    op = OPS.index(message["museum"])
+    room = ERAS.index(era)
+    if op == 0 and len(message) == 1:
+        return VISIT.pack(32, op, room, 0, 0, 0, 0, 0)
+    if op == 6 and set(message) == {"museum", "visit", "request"}:
+        return VISIT.pack(32, op, room, 0, number(message["visit"]), 0, number(message["request"]), 0)
+    keys = {"museum", "visit", "revision", "turn", "request", "guest", "target"}
+    if op in (0, 6) or set(message) != keys or (message["guest"], message["target"]) != CAST[room][:2]:
+        raise ValueError()
+    return VISIT.pack(32, op, room, 0, *(number(message[k]) for k in ("visit", "revision", "request", "turn")))
+
+
+def receipt(peer, era):
+    data = peer.recv(RECEIPT.size + 1)
+    if len(data) != RECEIPT.size:
+        raise ConnectionError()
+    room, visit, rev, invited, active, pending, request, turn, outcome, why, fact, witness = RECEIPT.unpack(data)
+    if (room != ERAS.index(era) or not 0 < outcome < len(OUTCOMES) or not 0 <= why < len(REASONS)
+            or not 0 <= fact <= 4 or min(visit, rev) < 1 or min(request, turn, pending) < 0
+            or any(x not in (0, 1) for x in (invited, active, witness))
+            or (outcome != 2 and (fact or witness)) or (fact == 2 and not witness)):
+        raise ConnectionError()
+    guest, target, label = CAST[room]
+    lines = (None, f"{guest}, take a look. I started the {label}.", f"I saw it. June started the {label}.",
+             "I didn’t see a demonstration here.", f"The {label} is already running.")
+    return dict(ok=outcome in (1, 2), era=era, visit=visit, revision=rev, invited=bool(invited),
+                running=bool(active), pending=pending, request=request, turn=turn, actor="June", guest=guest,
+                target=target, status=OUTCOMES[outcome], reason=REASONS[why], witnesses=[guest] if witness else [],
+                speaker=guest if fact in (2, 3) else "June" if fact else None, line=lines[fact])
+
+
 def packets(message):
     """Accept one action or one nonempty s16le fragment, never a command/path."""
     if message == {"action": "start"}:
@@ -107,7 +158,9 @@ def relay(peer, source, output, era, pid):
             print('{"ok":false}', file=output, flush=True)
             return
         try:
-            chunks = packets(json.loads(line))
+            message = json.loads(line)
+            museum = isinstance(message, dict) and "museum" in message
+            chunks = [visit_packet(message, era)] if museum else packets(message)
         except (ValueError, TypeError, RecursionError):
             print('{"ok":false}', file=output, flush=True)
             continue
@@ -115,7 +168,7 @@ def relay(peer, source, output, era, pid):
         for chunk in chunks:
             if peer.send(chunk) != len(chunk):
                 raise ConnectionError()
-            result = state(peer)
+            result = receipt(peer, era) if museum else state(peer)
             if not result["ok"]:
                 break
         if result["era"] != era:

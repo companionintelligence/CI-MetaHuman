@@ -56,6 +56,9 @@ private:
     void CaptureHair();
     void StreamHair();
     bool SwitchLiveRoom(int32 Index);
+    bool CanDemonstrate() const;
+    void ApproachExhibit();
+    void VerifyExhibit();
     TSharedPtr<struct FJuneStream> Stream;
     void PoseHair(float T, bool Probe);
     TSharedPtr<struct FJuneHairBenchmark> HairBenchmark;

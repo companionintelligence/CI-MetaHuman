@@ -59,6 +59,31 @@ class MuseumTest(unittest.TestCase):
             self.assertEqual(room["display"][0]["drive"], "tape")
             self.assertEqual((self.out / (room["id"] + ".bin")).stat().st_size, 92)
 
+    def test_guest_pack(self):
+        guests = self.src / "guests"
+        guests.mkdir()
+        for name in DECADES:
+            guest = {**triangle(), "kind": "guest", "texture": name + "-guest-0.png", "drive": ""}
+            (guests / guest["texture"]).write_bytes(b"guest-texture")
+            (guests / (name + "-guest.json")).write_text(json.dumps([guest]))
+        pack(self.src, self.out, guests)
+        for room in json.loads((self.out / "museum.json").read_text())["rooms"]:
+            station, visitor = room["display"]
+            self.assertEqual(station["drive"], "tape")
+            self.assertEqual(visitor["kind"], "guest")
+            self.assertEqual((self.out / visitor["texture"]).read_bytes(), b"guest-texture")
+        (guests / (DECADES[0] + "-guest.json")).write_text("[]")
+        with self.assertRaises(ValueError):
+            pack(self.src, self.out, guests)
+
+    def test_gallery_does_not_pull_in_camera_calibration_plugins(self):
+        source = Path(__file__).resolve().parents[2] / "MetaHumanLocalLLM.uproject"
+        dest = self.src / "Gallery.uproject"
+        stage(source, dest, gallery=True)
+        plugins = {p["Name"]: p["Enabled"] for p in json.loads(dest.read_text())["Plugins"]}
+        self.assertTrue(all(plugins[n] for n in ["HairStrands", "CICompanion", "PixelStreaming2", "NVCodecs"]))
+        self.assertFalse(any(plugins[n] for n in ["EngineWire", "MetaHuman", "MetaHumanCalibrationProcessing"]))
+
     def test_bad_vertex_input(self):
         for bad in [{"indices": [0, 1, 3]}, {"indices": [2]}, {"colors": [0]},
                     {"positions": [float("inf")] * 9}, {"uvs": [0]}]:

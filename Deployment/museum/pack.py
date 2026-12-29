@@ -39,7 +39,7 @@ def encode(mesh, stream):
     stream.write(struct.pack("<%di" % len(index), *index))
 
 
-def pack(src, out):
+def pack(src, out, guests=None):
     src, out = Path(src), Path(out)
     out.mkdir(exist_ok=True, parents=True)
     catalogue = json.loads((src/"museum.json").read_text())
@@ -51,13 +51,20 @@ def pack(src, out):
         if payload["id"] != name or len(room["things"]) != 4:
             raise ValueError("Missing stations for "+name)
         display = []
+        meshes = payload["meshes"]
+        if guests:
+            guest = json.loads((Path(guests)/(name+"-guest.json")).read_text())
+            if not guest or any(m["kind"] != "guest" for m in guest):
+                raise ValueError("Missing guest for " + name)
+            meshes.extend(guest)
         with (out/(name+".bin")).open("wb") as stream:
-            for m in payload["meshes"]:
+            for m in meshes:
                 texture = m["texture"]
                 if texture:
                     if Path(texture).name != texture or not texture.startswith(name+"-") or not texture.endswith(".png"):
                         raise ValueError("Invalid local texture")
-                    shutil.copyfile(src/texture, out/texture)
+                    source = Path(guests) if guests and m["kind"] == "guest" else src
+                    shutil.copyfile(source/texture, out/texture)
                 encode(m, stream)
                 display.append(dict(texture=texture, transparent=m["transparent"], pivot=unreal(*m["pivot"]),
                                     axis=unreal(*m["axis"]), kind=m["kind"], drive=m["drive"]))

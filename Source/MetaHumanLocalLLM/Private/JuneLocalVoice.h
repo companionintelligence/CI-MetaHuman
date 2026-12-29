@@ -10,11 +10,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include "JuneMuseumVisit.h"
 
 class FJuneLocalVoice final
 {
 public:
-    enum class EMessage { None, Connected, Disconnected, Start, Stop, Audio, Room };
+    enum class EMessage { None, Connected, Disconnected, Start, Stop, Audio, Room, Visit };
     FJuneLocalVoice() = default;
     FJuneLocalVoice(const FJuneLocalVoice&) = delete;
     FJuneLocalVoice& operator=(const FJuneLocalVoice&) = delete;
@@ -57,10 +59,30 @@ public:
         if (Count == 1 && Buffer[0] == 1) return EMessage::Start;
         if (Count == 1 && Buffer[0] == 2) return EMessage::Stop;
         if (Count == 1 && Buffer[0] >= 16 && Buffer[0] <= 19) return EMessage::Room;
+        // Fixed-width little-endian records. No strings, paths or coordinates.
+        if (Count == 20 && Buffer[0] == 32 && Buffer[1] <= 6 && Buffer[2] <= 3 && Buffer[3] == 0)
+            return EMessage::Visit;
         if (Count < 3 || Count > int(sizeof(Buffer)) || Count % 2 == 0 || Buffer[0] != 4)
             return Disconnect();
         Payload = int(Count - 1);
         return EMessage::Audio;
+    }
+
+    JuneVisit::Command Command() const
+    {
+        int32_t Fields[4]{};
+        std::memcpy(Fields, Buffer + 4, sizeof(Fields));
+        return {JuneVisit::Op(Buffer[1]), Buffer[2], Fields[0], Fields[1], Fields[2], Fields[3]};
+    }
+
+    bool ReplyVisit(const JuneVisit::Session& Session, const JuneVisit::Receipt& Item)
+    {
+        const int32_t Values[] = { Session.Room, Session.Visit, Session.Revision, Session.Invited, Session.Running,
+            Session.Pending(), Item.Input.Request, Item.Input.Turn, int32_t(Item.Outcome), int32_t(Item.Reason),
+            int32_t(Item.Evidence), Item.Witnessed };
+        if (::send(Peer, Values, sizeof(Values), MSG_NOSIGNAL) == sizeof(Values)) return true;
+        Disconnect();
+        return false;
     }
 
     const uint8_t* Data() const { return Buffer + 1; }
