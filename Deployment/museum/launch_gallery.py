@@ -43,6 +43,8 @@ def arguments(argv):
     target.add_argument("--game", type=Path, help="absolute path to the Linux Shipping executable")
     target.add_argument("--via", help="trusted SSH config alias with a preinstalled june-gallery wrapper")
     parser.add_argument("--era", type=int, choices=live_feed.ERAS, required=True)
+    parser.add_argument("--portrait", choices=("jack", "jane", "john", "sasha"),
+                        help="optional animated Gaussian guest beside the guide")
     parser.add_argument("--state", type=Path, help="owner-only launcher directory on Linux")
     parser.add_argument("--streamer-port", type=int, help="local signalling port for Unreal")
     parser.add_argument("--viewer-port", type=int, help="open the receiver on this local HTTP port")
@@ -83,6 +85,8 @@ def stop(child):
 def paired(args):
     # No remote paths, arbitrary flags, agent forwarding or new tunnels.
     command = f'exec "$HOME/.local/bin/june-gallery" --era {args.era}'
+    if args.portrait:
+        command += " --portrait " + args.portrait  # Exact choices from arguments().
     child = subprocess.Popen(["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                               "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o",
                               "ConnectTimeout=8", "--", args.via, command])
@@ -128,8 +132,32 @@ def monitor(child, done):
         os.kill(os.getpid(), signal.SIGTERM)
 
 
+def performance_prefix():
+    # On hybrid x86 CPUs the kernel exposes P-core IDs separately. Restrict only
+    # this process and its descendants, never expand the caller's affinity.
+    try:
+        taskset = Path("/usr/bin/taskset")
+        if not os.access(taskset, os.X_OK) or not hasattr(os, "sched_getaffinity"):
+            return []
+        ids = set()
+        for span in Path("/sys/devices/cpu_core/cpus").read_text().strip().split(","):
+            first, _, last = span.partition("-")
+            ids.update(range(int(first), int(last or first) + 1))
+        allowed = os.sched_getaffinity(0)
+        selected = ids.intersection(allowed)
+        if 8 <= len(selected) < len(allowed):
+            return [str(taskset), "-c", ",".join(map(str, sorted(selected)))]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
 def command(args, saved):
-    return [args.state / "no-tcp-listeners", args.game, "/Game/JuneMuseum/Gallery",
+    # Only the standalone, streamed gallery opts out of XR device discovery.
+    prefix = performance_prefix() if args.portrait else []
+    extra = [f"-MuseumPortrait={args.portrait}",
+             "-DisablePlugins=OpenXR,OpenXRHandTracking,OpenXREyeTracker"] if args.portrait else []
+    return prefix + [args.state / "no-tcp-listeners", args.game, "/Game/JuneMuseum/Gallery",
             "-JuneMuseum", "-MuseumLiveVoice", "-MuseumStride", "-MuseumStageNVENC",
             f"-MuseumHair={STYLES[args.era]}", f"-MuseumRoom={live_feed.ERAS.index(args.era)}",
             f"-UserDir={saved}", "-SaveToUserDir", "-RenderOffscreen", "-vulkan", "-sm6",
@@ -140,7 +168,7 @@ def command(args, saved):
             "-PixelStreamingUseMediaCapture=false", "-PixelStreamingEncoderCodec=H264",
             "-PixelStreamingWebRTCDisableReceiveAudio=true", "-PixelStreamingWebRTCFps=60",
             "-PixelStreamingWebRTCStartBitrate=12500000", "-PixelStreamingWebRTCMinBitrate=6000000",
-            "-PixelStreamingWebRTCMaxBitrate=24000000"]
+            "-PixelStreamingWebRTCMaxBitrate=24000000"] + extra
 
 
 def session(args, saved):

@@ -43,6 +43,14 @@ public class MetaHumanLocalLLM : ModuleRules
 			RuntimeDependencies.Add("$(ProjectDir)/" + LegalFile, StagedFileType.NonUFS);
 		}
 
+		// Keep the portrait data and upstream notice alongside the cooked game.
+		foreach (string Portrait in new[] { "jack", "jane", "john", "sasha" })
+		{
+			RuntimeDependencies.Add("$(ProjectDir)/Content/Neural/" + Portrait + ".splat", StagedFileType.NonUFS);
+			RuntimeDependencies.Add("$(ProjectDir)/Content/Neural/" + Portrait + ".face", StagedFileType.NonUFS);
+		}
+		RuntimeDependencies.Add("$(ProjectDir)/Content/Neural/gsplat-talkinghead.txt", StagedFileType.NonUFS);
+
 		// The Montserrat font faces ship too (Config/DefaultGame.ini always-cooks /Game/Fonts), and
 		// the SIL Open Font License wants its text with every copy of the fonts, so NOTICE.md asks
 		// every packaged build to carry it: <archive>/MetaHumanLocalLLM/Content/Fonts/OFL-Montserrat.txt.

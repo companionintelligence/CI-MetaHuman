@@ -47,6 +47,95 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
+#include "NeuralPortrait.h"
+#include "Async/Async.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SOverlay.h"
+
+// All Slate and UObject access stays on the game thread. The worker owns one
+// software rasterizer and can never queue more than one frame per viewport.
+struct FJunePortrait
+{
+    using FRenderer = CompanionPortrait::Renderer;
+    TSharedRef<FRenderer, ESPMode::ThreadSafe> Renderer = MakeShared<FRenderer, ESPMode::ThreadSafe>();
+    TFuture<TArray<uint8>> Pending;
+    FSlateBrush Brush;
+    TSharedPtr<SWidget> Widget;
+    float NextUpdate = 0;
+    FString Label;
+};
+
+void UJuneMuseumSubsystem::LoadPortrait()
+{
+    FString Id;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("MuseumPortrait="), Id)) return;
+    Id.ToLowerInline();
+    if (Id != TEXT("jack") && Id != TEXT("jane") && Id != TEXT("john") && Id != TEXT("sasha")) return;
+    const FString Base = FPaths::ProjectContentDir() / TEXT("Neural") / Id;
+    TArray<uint8> Cloud, Rig;
+    auto State = MakeShared<FJunePortrait>();
+    if (!FFileHelper::LoadFileToArray(Cloud, *(Base + TEXT(".splat"))) ||
+        !FFileHelper::LoadFileToArray(Rig, *(Base + TEXT(".face"))) ||
+        !State->Renderer->Load(Cloud.GetData(), Cloud.Num(), Rig.GetData(), Rig.Num())) return;
+
+    PortraitTexture = UTexture2D::CreateTransient(FJunePortrait::FRenderer::Width,
+        FJunePortrait::FRenderer::Height, PF_B8G8R8A8);
+    if (!PortraitTexture) return;
+    PortraitTexture->SRGB = true;
+    PortraitTexture->UpdateResource();
+    State->Label = Id.Left(1).ToUpper() + Id.Mid(1);
+    State->Brush.SetResourceObject(PortraitTexture);
+    State->Brush.DrawAs = ESlateBrushDrawType::Image;
+    Portrait = State;
+}
+
+void UJuneMuseumSubsystem::UpdatePortrait(float Blink)
+{
+    auto* Viewport = GetWorld()->GetGameViewport();
+    if (!Portrait || !Viewport || !PortraitTexture || !PortraitTexture->GetResource()) return;
+    auto& P = *Portrait;
+    constexpr int32 W = FJunePortrait::FRenderer::Width, H = FJunePortrait::FRenderer::Height;
+    if (P.Pending.IsValid())
+    {
+        if (!P.Pending.IsReady()) return;
+        auto* Frame = new TArray<uint8>(P.Pending.Get());
+        P.Pending = TFuture<TArray<uint8>>();
+        auto* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, W, H);
+        PortraitTexture->UpdateTextureRegions(0, 1, Region, W*4, 4, Frame->GetData(),
+            [Frame](uint8*, const FUpdateTextureRegion2D* Area) { delete Area; delete Frame; });
+        if (!P.Widget)
+        {
+            P.Widget = SNew(SOverlay).Visibility(EVisibility::HitTestInvisible)
+                + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Center).Padding(24)
+                [
+                    SNew(SBorder).Padding(2).BorderBackgroundColor(FLinearColor(.05f,.23f,.24f,1.f))
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(SBox).WidthOverride(240).HeightOverride(264)
+                            [ SNew(SImage).Image(&P.Brush) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(10,6)
+                        [ SNew(STextBlock).Text(FText::FromString(P.Label)).ColorAndOpacity(FLinearColor::White) ]
+                    ]
+                ];
+            Viewport->AddViewportWidgetContent(P.Widget.ToSharedRef(),18);
+        }
+    }
+    if (P.NextUpdate > Age) return;
+    P.NextUpdate = Age + 1.f/30.f;
+    P.Pending = Async(EAsyncExecution::ThreadPool,
+        [Renderer=P.Renderer, Time=Age, Jaw=PortraitJaw, Blink]()
+        {
+            TArray<uint8> Pixels;
+            Pixels.SetNumUninitialized(W*H*4);
+            Renderer->Draw(Pixels.GetData(),Time,Jaw,Blink);
+            return Pixels;
+        });
+}
+
 namespace
 {
 const FVector HairTestCenter(.2, 10, 3);
@@ -606,6 +695,7 @@ void UJuneMuseumSubsystem::StreamHair()
     const bool Playing = B.Start > 0;
 #endif
     const float Mouth = S.JawAtMixer(Envelope);
+    PortraitJaw = Mouth;
     Guide->SetMorphTarget(TEXT("jawOpen"), Mouth);
     if (S.Stride.bEnabled)
     {
@@ -719,6 +809,7 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
     // The Shipping gallery never reads input files or displays a chat panel.
     bRunning = true;
 #endif
+    if (!bHairReel) LoadPortrait();
     if (bHairReel || Stream)
     {
         auto* Rim = World.SpawnActor<ADirectionalLight>();
@@ -1060,6 +1151,7 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
         if (Spin && bRunning && !bStill) Part.Mesh->AddLocalRotation(FQuat(Part.Axis,DeltaTime*3.4));
     }
     SpeechTime+=DeltaTime;
+    const float Blink=bStill?0.f:FMath::Max(0.f,1.f-FMath::Abs(FMath::Fmod(Age,4.8f)-2.8f)*11);
     if (Guide.IsValid())
     {
         // Blender's metre-based FBX may keep a 0.01 animation root while
@@ -1071,8 +1163,11 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
             bRigAdjusted = true;
         }
         const int32 I=FMath::FloorToInt(SpeechTime*50);
-        if (!Stream) Guide->SetMorphTarget(TEXT("jawOpen"),Envelope.IsValidIndex(I)?Envelope[I]:0.f);
-        const float Blink=bStill?0.f:FMath::Max(0.f,1.f-FMath::Abs(FMath::Fmod(Age,4.8f)-2.8f)*11);
+        if (!Stream)
+        {
+            PortraitJaw = Envelope.IsValidIndex(I) ? Envelope[I] : 0.f;
+            Guide->SetMorphTarget(TEXT("jawOpen"), PortraitJaw);
+        }
         Guide->SetMorphTarget(TEXT("eyeBlinkLeft"),Blink);
         Guide->SetMorphTarget(TEXT("eyeBlinkRight"),Blink);
         if (!Stream && I>=Envelope.Num() && Speech.IsValid()) { Speech->Stop(); Speech.Reset(); }
@@ -1085,6 +1180,7 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
     else if (bHairReel) CaptureHair();
     else if (FParse::Param(FCommandLine::Get(),TEXT("MuseumWalkthrough"))) Walkthrough();
 #endif
+    if (Portrait) UpdatePortrait(Blink);
 }
 
 void UJuneMuseumSubsystem::ApplyHair()
@@ -1328,6 +1424,10 @@ void UJuneMuseumSubsystem::CaptureHair()
 
 void UJuneMuseumSubsystem::Deinitialize()
 {
+    if (Portrait && Portrait->Widget && GetWorld()->GetGameViewport())
+        GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Portrait->Widget.ToSharedRef());
+    Portrait.Reset();
+    PortraitTexture = nullptr;
     Stream.Reset();
     Cancel();
     if (Panel && GetWorld()->GetGameViewport()) GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Panel.ToSharedRef());

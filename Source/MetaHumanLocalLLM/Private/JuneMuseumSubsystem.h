@@ -64,6 +64,12 @@ private:
     bool bStill = false;
     bool bRigAdjusted = false;
 
+    void LoadPortrait();
+    void UpdatePortrait(float Blink);
+    TSharedPtr<struct FJunePortrait> Portrait;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> PortraitTexture;
+    float PortraitJaw = 0.f;
     void Attach();
     void Enter(int32 Index);
     bool Build();

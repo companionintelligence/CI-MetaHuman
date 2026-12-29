@@ -353,3 +353,11 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Companion Gaussian portraits
+
+Jack, Jane, John and Sasha use the [gsplat-talkinghead presets](https://github.com/NavodPeiris/gsplat-talkinghead/tree/5da2574ef3fc9820c3d74cc89e00a0c3c771091a/gsplat-talkinghead/assets).
+Copyright (c) 2026 Navod Peiris. Ship [the MIT notice](Content/Neural/gsplat-talkinghead.txt)
+with the presets. The eight local files are the converted Gaussian points and
+expression data from [Companion Avatar](https://github.com/companionintelligence/open-companion-avatar/tree/3a64a4429565ae2d76fad982db2e08f808752322/assets/avatars/drawn).
+John includes the project's appearance fit. These files contain no model server or training weights.

@@ -90,3 +90,46 @@ fails, free memory falls below 192 MiB or seven consecutive samples fall below
 375 MiB. The temporary settings directory is removed on normal shutdown. A GPU
 headroom check does not reserve memory. Verify hardware encoding, playback and
 audible latency separately before a deployment.
+
+## Add a neural guest
+
+Use the updated launcher at both ends. Add one of `--portrait jack`, `--portrait jane`,
+`--portrait john` or `--portrait sasha` to a gallery command. For example,
+
+```sh
+Deployment/bay07/run-june.sh --gallery --via "$RENDER_ALIAS" \
+  --viewer-port "$VIEWER_PORT" --era 70 --portrait jane
+```
+
+The optional Slate panel shows a second, animated head beside June. It follows
+the same playback envelope and blink clock. The guest has no separate chat
+history. The room, walking rig and object interaction still belong to June.
+Omit the option for the original gallery. This works with the local Shipping
+voice socket. It needs neither browser camera access nor a portrait service.
+
+Keep all eight files and the MIT notice in `Content/Neural` in the staged game.
+The game accepts only these four IDs. A missing or malformed asset leaves
+the original gallery running. Validate copies against the source before
+deployment. The two formats have matching row counts across identities,
+so a structural check alone cannot detect swapped files.
+
+The CPU renderer projects the oriented splats into a 320 × 352 texture.
+It allows a single background render per viewport and skips new work if
+that worker is busy. The streamed Linux launcher skips OpenXR discovery
+in portrait mode. On hybrid CPUs it uses at least eight available performance
+threads if the kernel exposes them. It never changes other processes' affinity.
+
+Run the offline checks from the project root.
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Werror -O3 Deployment/museum/test_portrait.cpp -o /tmp/june-portrait-test
+/tmp/june-portrait-test Content/Neural
+python3 -B -m unittest discover -s Deployment/museum
+node --test Deployment/pixelstreaming/test_june_receiver.mjs
+```
+
+For an end-to-end check, start a fresh game process and use the strict
+receiver. Record time to the local socket and to `window.juneTiming.ready`
+separately. Verify the face in a decoded frame, feed an approved 24 kHz
+speech clip and confirm the jaw counter increases. Neither timer measures
+the model's time to answer.

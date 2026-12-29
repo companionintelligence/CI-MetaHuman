@@ -65,6 +65,30 @@ class Launch(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
         child.terminate.assert_not_called()
 
+    def test_portrait_selection(self):
+        for choice in ("jack", "jane", "john", "sasha"):
+            options = gallery.arguments([*self.options, "--portrait", choice])
+            flags = gallery.command(options, self.root)
+            self.assertIn("-MuseumPortrait=" + choice, flags)
+            self.assertIn("-DisablePlugins=OpenXR,OpenXRHandTracking,OpenXREyeTracker", flags)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gallery.arguments(["--via", "private", "--era", "60", "--portrait", "../john"])
+        with patch.object(gallery.subprocess, "Popen") as popen:
+            gallery.paired(gallery.arguments(["--via", "private", "--era", "60", "--portrait", "jane"]))
+            self.assertTrue(popen.call_args.args[0][-1].endswith("--era 60 --portrait jane"))
+
+    def test_affinity_respects_container_and_unknown_cpus(self):
+        with patch.object(gallery.os, "access", return_value=True), patch.object(
+                gallery.os, "sched_getaffinity", create=True, return_value=set(range(3,24))), patch.object(
+                Path, "read_text", return_value="0-10,14") as cpu_list:
+            self.assertEqual(gallery.performance_prefix(), ["/usr/bin/taskset", "-c", "3,4,5,6,7,8,9,10,14"])
+            cpu_list.return_value = "0-5"
+            self.assertEqual(gallery.performance_prefix(), [])
+            cpu_list.return_value = "0-31"
+            self.assertEqual(gallery.performance_prefix(), [])
+            cpu_list.side_effect = FileNotFoundError()
+            self.assertEqual(gallery.performance_prefix(), [])
+
     def test_launch_configuration(self):
         with patch.dict(os.environ, {"SESSION_KEY": "omit"}):
             self.assertNotIn("SESSION_KEY", gallery.environment())
