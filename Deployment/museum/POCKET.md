@@ -1,5 +1,7 @@
 # Pocket Avatar in the museum
 
+For direct CPU inference and two local voices with the 3D June, use the separate [on-device Linux guide](NATIVE-POCKET.md). The rest of this page covers the browser bridge.
+
 The opt-in Linux Development client puts a live 512 × 512 portrait inside the Unreal museum. JPEG decoding and updates to an Unreal texture happen locally. The Pocket Avatar bridge supplies the character list, image sequence, voice and answers. June's original museum, the Shipping build and ordinary Pixel Streaming launches retain their existing behavior.
 
 **Talking avatar by Steve Darlow · [darlow.me](https://darlow.me)**

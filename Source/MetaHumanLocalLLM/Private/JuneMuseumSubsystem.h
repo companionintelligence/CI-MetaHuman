@@ -46,6 +46,7 @@ private:
     TWeakObjectPtr<UAudioComponent> Speech;
     TWeakObjectPtr<AActor> Stand;
     TSharedPtr<class FJunePocket> Pocket;
+    TSharedPtr<class FJunePocketNative> NativePocket;
     TSharedPtr<SWidget> Panel;
     TSharedPtr<SEditableTextBox> Input;
     TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> Pending;
@@ -84,4 +85,5 @@ private:
     void Ask(FString Question);
     void Cancel();
     bool Play(const FString& Wave);
+    bool PlaySamples(const uint8* Data, int32 Bytes, int32 Rate);
 };

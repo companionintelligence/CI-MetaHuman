@@ -1,5 +1,6 @@
 #include "JuneMuseumSubsystem.h"
 #include "JunePocket.h"
+#include "JunePocketNative.h"
 #include "Avatar/CompanionFaceComponent.h"
 #include "JuneProbe.h"
 #if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA && defined(JUNE_NVENC_STAGE) && JUNE_NVENC_STAGE
@@ -664,8 +665,14 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
         return;
     }
 #if !UE_BUILD_SHIPPING
-    bLive = FPlatformMisc::GetEnvironmentVariable(TEXT("MHLLM_MUSEUM_LIVE")) == TEXT("1");
+    bLive = !FParse::Param(FCommandLine::Get(), TEXT("PocketNative")) &&
+        FPlatformMisc::GetEnvironmentVariable(TEXT("MHLLM_MUSEUM_LIVE")) == TEXT("1");
     bStill = FParse::Param(FCommandLine::Get(), TEXT("MuseumStill"));
+#endif
+#if JUNE_POCKET_NATIVE
+    // The explicit on-device mode takes priority over both network providers.
+    if (FParse::Param(FCommandLine::Get(), TEXT("PocketNative")))
+        NativePocket = MakeShared<FJunePocketNative>(FParse::Param(FCommandLine::Get(), TEXT("PocketVoiceRMS")));
 #endif
     for (TActorIterator<AActor> It(&World); It; ++It)
     {
@@ -687,7 +694,7 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
         HairBenchmark = MakeShared<FJuneHairBenchmark>();
     bHairReel = HairBenchmark.IsValid() || FParse::Param(FCommandLine::Get(), TEXT("MuseumHairReel"));
 #elif JUNE_LOCAL_VOICE
-    if (Guide.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("MuseumLiveVoice")))
+    if (!NativePocket && Guide.IsValid() && FParse::Param(FCommandLine::Get(), TEXT("MuseumLiveVoice")))
         Stream = MakeShared<FJuneStream>();
 #endif
     FParse::Value(FCommandLine::Get(), TEXT("MuseumHair="), HairStyle);
@@ -728,7 +735,7 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
     FParse::Value(FCommandLine::Get(), TEXT("MuseumRoom="), Start);
     Enter(FMath::Clamp(Start, 0, 3));
 #if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA
-    // The Shipping gallery never reads input files or displays a chat panel.
+    // The ordinary Shipping gallery has no chat panel. Native packs opt in separately.
     bRunning = true;
 #endif
     if (bHairReel || Stream)
@@ -760,6 +767,9 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
 void UJuneMuseumSubsystem::Enter(int32 Index)
 {
     Cancel();
+#if JUNE_POCKET_NATIVE
+    if (NativePocket) NativePocket->Cancel(true);
+#endif
     Era = Index;
     Item = -1;
     bRunning = false;
@@ -837,7 +847,7 @@ void UJuneMuseumSubsystem::Inspect(int32 Index)
 {
     Cancel();
     Item = Index;
-    Status = TEXT("Exhibit notes");
+    Status = NativePocket ? TEXT("June · On-device AI") : TEXT("Exhibit notes");
     const auto& Things = Current->GetArrayField(TEXT("things"));
     FVector Eye(-295,0,142), Target(115,0,90);
     if (Item>=0)
@@ -892,6 +902,9 @@ void UJuneMuseumSubsystem::Toggle()
 void UJuneMuseumSubsystem::Cancel()
 {
     ++Serial;
+#if JUNE_POCKET_NATIVE
+    if (NativePocket) NativePocket->Cancel(false);
+#endif
     if (GuideFace) GuideFace->StopSpeaking();
     if (Pending)
     {
@@ -918,13 +931,18 @@ bool UJuneMuseumSubsystem::Play(const FString& Wave)
         FFileHelper::SaveArrayToFile(Bytes,*(FPaths::ProjectSavedDir()/TEXT("Museum")/Name));
     }
 #endif
+    return PlaySamples(Wav.SampleDataStart, Wav.SampleDataSize, *Wav.pSamplesPerSec);
+}
+
+bool UJuneMuseumSubsystem::PlaySamples(const uint8* Data, int32 Bytes, int32 Rate)
+{
+    if (!Data || Bytes <= 0 || Bytes % 2 || Rate < 8000 || Rate > 96000) return false;
     auto* Sound = NewObject<USoundWaveProcedural>(this);
-    const int32 Rate = *Wav.pSamplesPerSec;
     Sound->SetSampleRate(Rate);
     Sound->NumChannels = 1;
-    Sound->Duration = float(Wav.SampleDataSize) / (2.f*Rate);
-    Sound->QueueAudio(Wav.SampleDataStart,Wav.SampleDataSize);
-    const int32 Count = Wav.SampleDataSize/2;
+    Sound->Duration = float(Bytes) / (2.f*Rate);
+    Sound->QueueAudio(Data,Bytes);
+    const int32 Count = Bytes/2;
     const int32 Hop = Rate/50;
     for (int32 I=0; I<Count; I+=Hop)
     {
@@ -932,22 +950,49 @@ bool UJuneMuseumSubsystem::Play(const FString& Wave)
         for (int32 J=I; J<FMath::Min(I+Hop,Count); ++J)
         {
             int16 Sample;
-            FMemory::Memcpy(&Sample, Wav.SampleDataStart+2*J, 2);
+            FMemory::Memcpy(&Sample, Data+2*J, 2);
             Energy += FMath::Abs(float(Sample));
         }
         Envelope.Add(FMath::Clamp(Energy/(Hop*4100.f),0.f,0.84f));
     }
     SpeechTime=0;
     Speech = UGameplayStatics::SpawnSound2D(this,Sound);
-    return true;
+    return Speech.IsValid();
 }
 
 void UJuneMuseumSubsystem::Ask(FString Question)
 {
-#if !UE_BUILD_SHIPPING
     Question.TrimStartAndEndInline();
     if (Question.IsEmpty()) return;
     Cancel();
+#if JUNE_POCKET_NATIVE
+    if (NativePocket)
+    {
+        if (Question.Len() > 320)
+        {
+            Status = TEXT("Ask in 320 characters or fewer");
+            return;
+        }
+        const auto& Objects = Current->GetArrayField(TEXT("things"));
+        FString Notes = Current->GetStringField(TEXT("label"));
+        int32 Chosen = Item;
+        for (int32 I = 0; I < Objects.Num(); ++I)
+        {
+            for (const auto& Word : Objects[I]->AsObject()->GetArrayField(TEXT("words")))
+                if (Question.Contains(Word->AsString())) { Chosen = I; break; }
+        }
+        for (int32 I = 0; I < Objects.Num(); ++I)
+        {
+            if (Chosen >= 0 && I != Chosen) continue;
+            const auto& Object = Objects[I]->AsObject();
+            Notes += TEXT(" ") + Object->GetStringField(TEXT("name")) + TEXT(". ") + Object->GetStringField(TEXT("line"));
+        }
+        NativePocket->Ask(MoveTemp(Notes), MoveTemp(Question));
+        Status = TEXT("June · Thinking on this device…");
+        return;
+    }
+#endif
+#if !UE_BUILD_SHIPPING
     if (!bLive)
     {
         const auto& Things=Current->GetArrayField(TEXT("things"));
@@ -1019,7 +1064,8 @@ void UJuneMuseumSubsystem::Attach()
     Player->SetViewTarget(Camera.Get());
     Player->bShowMouseCursor=true;
 #if defined(CI_POCKET_DESKTOP) && CI_POCKET_DESKTOP && !UE_BUILD_SHIPPING
-    if (!Pocket && !bHairReel && FParse::Param(FCommandLine::Get(), TEXT("PocketAvatar")))
+    if (!Pocket && !bHairReel && !FParse::Param(FCommandLine::Get(), TEXT("PocketNative")) &&
+        FParse::Param(FCommandLine::Get(), TEXT("PocketAvatar")))
     {
         Pocket = FJunePocket::Open(GetWorld(), Camera.Get());
         if (Pocket)
@@ -1044,6 +1090,24 @@ void UJuneMuseumSubsystem::Attach()
     Add(FText::FromString(TEXT("Previous")),[this](){Inspect(Item<=0?3:Item-1);});
     Add(FText::FromString(TEXT("Next exhibit")),[this](){Inspect((Item+1)%4);});
     Add(TAttribute<FText>::CreateLambda([this](){return FText::FromString(Action);}),[this](){Toggle();});
+#if JUNE_POCKET_NATIVE
+    if (NativePocket)
+    {
+        Add(FText::FromString(TEXT("Stop")), [this]()
+        {
+            Cancel();
+            Status = TEXT("June · Stopped");
+        });
+        Add(FText::FromString(TEXT("Reset chat")), [this]()
+        {
+            Cancel();
+            NativePocket->Cancel(true);
+            Answer.Reset();
+            Input->SetText(FText::GetEmpty());
+            Status = TEXT("June · Local chat cleared");
+        });
+    }
+#endif
     auto Send=[this](){Ask(Input->GetText().ToString());Input->SetText(FText::GetEmpty());};
     Panel=SNew(SVerticalBox)
         +SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,12)
@@ -1063,10 +1127,10 @@ void UJuneMuseumSubsystem::Attach()
            +SVerticalBox::Slot().AutoHeight()
            [SNew(SHorizontalBox)
             +SHorizontalBox::Slot().FillWidth(1)
-            [SAssignNew(Input,SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular",13)).HintText(FText::FromString(bLive?TEXT("Ask June about this decade…"):TEXT("Offline · Find a machine by name")))
+            [SAssignNew(Input,SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular",13)).HintText(FText::FromString((NativePocket || bLive)?TEXT("Ask June about this decade…"):TEXT("Offline · Find a machine by name")))
              .OnTextCommitted_Lambda([Send](const FText&,ETextCommit::Type Type){if(Type==ETextCommit::OnEnter)Send();})]
             +SHorizontalBox::Slot().AutoWidth()
-            [SNew(SButton).ContentPadding(FMargin(16,9)).Text(FText::FromString(bLive?TEXT("Ask June"):TEXT("Find")))
+            [SNew(SButton).ContentPadding(FMargin(16,9)).Text(FText::FromString((NativePocket || bLive)?TEXT("Ask June"):TEXT("Find")))
              .OnClicked_Lambda([Send](){Send();return FReply::Handled();})]] ] ];
     Viewport->AddViewportWidgetContent(Panel.ToSharedRef());
     Player->SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Input));
@@ -1109,6 +1173,24 @@ void UJuneMuseumSubsystem::UpdateFace(float Mouth, bool bPlaying, float DeltaTim
 void UJuneMuseumSubsystem::Tick(float DeltaTime)
 {
     if (!Stand.IsValid()) return;
+#if JUNE_POCKET_NATIVE
+    if (NativePocket)
+    {
+#if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA
+        if (!Panel) Attach();
+#endif
+        FJuneNativeReply Reply;
+        if (NativePocket->Poll(Reply))
+        {
+            Answer = MoveTemp(Reply.Text);
+            const bool bPlayed = PlaySamples(reinterpret_cast<const uint8*>(Reply.Pcm.GetData()),
+                Reply.Pcm.Num() * sizeof(int16), Reply.Rate);
+            if (Reply.bSupport) Status = TEXT("Local support information");
+            else if (Answer.IsEmpty()) Status = TEXT("Local model unavailable · Check the Pocket pack");
+            else Status = bPlayed ? TEXT("June · On-device AI") : TEXT("June · On-device AI · Text only");
+        }
+    }
+#endif
 #if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA
     if (auto* Player = GetWorld()->GetFirstPlayerController(); Player && Player->GetViewTarget() != Camera.Get())
     {
@@ -1413,6 +1495,7 @@ void UJuneMuseumSubsystem::Deinitialize()
 #endif
     Stream.Reset();
     Cancel();
+    NativePocket.Reset();
     GuideFace = nullptr;
     if (Panel && GetWorld()->GetGameViewport()) GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Panel.ToSharedRef());
     Panel.Reset();
@@ -1439,7 +1522,11 @@ void UJuneMuseumSubsystem::Walkthrough()
         Input->SetText(FText::FromString(Prompts[Era]));
         Ask(Prompts[Era]); Phase=1; Moment=Age;
     }
-    if (Phase==1 && !Pending && Age-Moment>3 && SpeechTime*50>Envelope.Num())
+    if (Phase==1 && !Pending && Age-Moment>3 && SpeechTime*50>Envelope.Num()
+#if JUNE_POCKET_NATIVE
+        && (!NativePocket || !NativePocket->Busy())
+#endif
+    )
     { Input->SetText(FText::GetEmpty()); Inspect(0); Phase=2;Moment=Age; }
     if (Phase==2 && Age-Moment>2) { Toggle();Phase=3;Moment=Age; }
     if (Phase==3 && Age-Moment>3)

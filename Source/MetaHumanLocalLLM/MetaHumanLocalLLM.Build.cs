@@ -23,6 +23,30 @@ public class MetaHumanLocalLLM : ModuleRules
 					PrivateDefinitions.Add("JUNE_MUSEUM_SHIPPING_QA=1");
 			}
 		}
+        // Native text and speech are separate from the HTTP portrait client.
+        // Packaging is Linux-only and explicitly opted in by the packer.
+        if (Target.Platform == UnrealTargetPlatform.Linux && Target.Type == TargetType.Game)
+        {
+            string NativeMarker = System.IO.Path.Combine(ModuleDirectory, "PocketNative.local");
+            ExternalDependencies.Add(NativeMarker);
+            if (System.IO.File.Exists(NativeMarker))
+            {
+                PrivateDefinitions.Add("CI_POCKET_NATIVE_PACK=1");
+                foreach (string Entry in new string[] {
+                    "Content/PocketNative/model.gguf", "Content/PocketNative/LIQUID-LICENSE",
+                    "Content/PocketNative/LLAMA-LICENSE", "Content/PocketNative/FLITE-COPYRIGHT",
+                    "Content/PocketNative/pack.json", "Binaries/Linux/PocketNative/libpocket_native.so",
+                    "Binaries/Linux/PocketNative/libflite.so.1", "Binaries/Linux/PocketNative/libflite_cmulex.so.1",
+                    "Binaries/Linux/PocketNative/libflite_usenglish.so.1", "Binaries/Linux/PocketNative/libflite_cmu_us_slt.so.1",
+                    "Binaries/Linux/PocketNative/libflite_cmu_us_rms.so.1"
+                })
+                {
+                    if (!System.IO.File.Exists(System.IO.Path.Combine(ModuleDirectory, "..", "..", Entry)))
+                        throw new BuildException("Pocket native pack incomplete: " + Entry);
+                    RuntimeDependencies.Add("$(ProjectDir)/" + Entry, StagedFileType.NonUFS);
+                }
+            }
+        }
         // Keep Linux opt-in at launch. Other desktop clients require a private
         // Development build too. UE's XCurl Windows target lacks native libcurl.
         bool bPocket = Target.Platform == UnrealTargetPlatform.Linux;
