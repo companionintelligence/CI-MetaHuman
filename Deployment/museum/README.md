@@ -1,6 +1,6 @@
 # June's computer museum for Unreal
 
-[Open Pocket Avatar](POCKET.md) in a local Linux Development gallery with a selectable live portrait, voice playback and one-shot image questions.
+[Open Pocket Avatar](POCKET.md) in a local Linux Development gallery with a selectable live portrait, multi-turn local text chat, voice playback and one-shot image questions. The linked guide also covers experimental macOS and Win64 Development builds.
 
 [Start June’s private Shipping gallery](GALLERY.md) with the renderer and receiver in parallel, local voice and guided walking.
 

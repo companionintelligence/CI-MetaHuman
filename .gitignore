@@ -73,3 +73,4 @@ Docs/audit-*/media/
 
 # Private display validation flag. Never ship the QA build.
 /Source/MetaHumanLocalLLM/PrivateMuseumQA.local
+/Source/MetaHumanLocalLLM/PocketDesktop.local

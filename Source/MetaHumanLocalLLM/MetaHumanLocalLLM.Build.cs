@@ -23,8 +23,20 @@ public class MetaHumanLocalLLM : ModuleRules
 					PrivateDefinitions.Add("JUNE_MUSEUM_SHIPPING_QA=1");
 			}
 		}
-        if (Target.Platform == UnrealTargetPlatform.Linux && Target.Configuration != UnrealTargetConfiguration.Shipping)
+        // Keep Linux opt-in at launch. Other desktop clients require a private
+        // Development build too. UE's XCurl Windows target lacks native libcurl.
+        bool bPocket = Target.Platform == UnrealTargetPlatform.Linux;
+        if (Target.Configuration == UnrealTargetConfiguration.Development &&
+            (Target.Platform == UnrealTargetPlatform.Mac ||
+             (Target.Platform == UnrealTargetPlatform.Win64 && !Target.WindowsPlatform.bUseXCurl)))
         {
+            string DesktopMarker = System.IO.Path.Combine(ModuleDirectory, "PocketDesktop.local");
+            ExternalDependencies.Add(DesktopMarker);
+            bPocket = System.IO.File.Exists(DesktopMarker);
+        }
+        if (bPocket && Target.Configuration != UnrealTargetConfiguration.Shipping && Target.Type != TargetType.Server)
+        {
+            PrivateDefinitions.Add("CI_POCKET_DESKTOP=1");
             PrivateDependencyModuleNames.AddRange(new string[] { "ImageWrapper", "ImageCore", "RenderCore" });
             AddEngineThirdPartyPrivateStaticDependencies(Target, "libcurl");
         }

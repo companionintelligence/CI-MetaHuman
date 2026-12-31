@@ -1018,7 +1018,7 @@ void UJuneMuseumSubsystem::Attach()
     Player->bAutoManageActiveCameraTarget=false;
     Player->SetViewTarget(Camera.Get());
     Player->bShowMouseCursor=true;
-#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+#if defined(CI_POCKET_DESKTOP) && CI_POCKET_DESKTOP && !UE_BUILD_SHIPPING
     if (!Pocket && !bHairReel && FParse::Param(FCommandLine::Get(), TEXT("PocketAvatar")))
     {
         Pocket = FJunePocket::Open(GetWorld(), Camera.Get());
@@ -1118,7 +1118,7 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
     }
 #else
     if (!Panel && !Pocket && !bHairReel) Attach();
-#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+#if defined(CI_POCKET_DESKTOP) && CI_POCKET_DESKTOP && !UE_BUILD_SHIPPING
     if (Pocket) Pocket->Tick();
 #endif
 #endif
@@ -1408,7 +1408,7 @@ void UJuneMuseumSubsystem::CaptureHair()
 
 void UJuneMuseumSubsystem::Deinitialize()
 {
-#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+#if defined(CI_POCKET_DESKTOP) && CI_POCKET_DESKTOP && !UE_BUILD_SHIPPING
     if (Pocket) { Pocket->Close(); Pocket.Reset(); }
 #endif
     Stream.Reset();

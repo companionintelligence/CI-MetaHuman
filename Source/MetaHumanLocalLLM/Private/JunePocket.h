@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 
-#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+#if defined(CI_POCKET_DESKTOP) && CI_POCKET_DESKTOP && !UE_BUILD_SHIPPING
 class ACameraActor;
 class FJunePocket
 {

@@ -1,6 +1,6 @@
 #include "JunePocket.h"
 
-#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+#if defined(CI_POCKET_DESKTOP) && CI_POCKET_DESKTOP && !UE_BUILD_SHIPPING
 #include "Async/Async.h"
 #include "Audio.h"
 #include "Camera/CameraActor.h"
@@ -36,6 +36,40 @@ THIRD_PARTY_INCLUDES_END
 
 namespace JunePocket
 {
+// A typed flag is required. Older bridges omit the field.
+bool HasLocalChat(const TSharedPtr<FJsonObject>& State)
+{
+    return State && State->HasTypedField<EJson::Boolean>(TEXT("localChat")) &&
+        State->GetBoolField(TEXT("localChat"));
+}
+
+bool AllowedDuring(const FString& Phase, bool bReset)
+{
+    return Phase==TEXT("idle") || Phase==TEXT("error") ||
+        (bReset && (Phase==TEXT("thinking") || Phase==TEXT("speaking")));
+}
+
+// JavaScript limits message length in UTF-16 code units. Linux TCHAR is wider.
+bool TooLong(const FString& Text)
+{
+    return Text.Len()>320 || StringCast<UTF16CHAR>(*Text,Text.Len()).Length()>320;
+}
+
+// This builder cannot see any pending camera or scene image.
+TSharedPtr<FJsonObject> LocalCommand(bool bAvailable, const FString& Op, const FString& Line)
+{
+    if (!bAvailable || (Op!=TEXT("chat") && Op!=TEXT("reset"))) return nullptr;
+    auto Request = MakeShared<FJsonObject>();
+    Request->SetStringField(TEXT("op"),Op);
+    if (Op==TEXT("chat"))
+    {
+        const FString Text = Line.TrimStartAndEnd();
+        if (Text.IsEmpty() || TooLong(Text)) return nullptr;
+        Request->SetStringField(TEXT("text"),Text);
+    }
+    return Request;
+}
+
 struct FPacket
 {
     int32 Status = 0;
@@ -77,8 +111,17 @@ struct FPacket
 
 // No arbitrary hostname, redirects, inherited proxies, cookies or request logging.
 // A future owns its response bytes. Workers never retain a world, texture or widget.
+// Apple builds may use native HTTP elsewhere. Hold our own libcurl reference
+// until the last in-flight worker releases it, even if the visitor closes.
+struct FCurlScope
+{
+    const bool Ready = curl_global_init(CURL_GLOBAL_DEFAULT)==CURLE_OK;
+    ~FCurlScope() { if (Ready) curl_global_cleanup(); }
+};
+
 struct FChannel
 {
+    TSharedPtr<FCurlScope, ESPMode::ThreadSafe> Curl;
     TFuture<FPacket> Job;
     bool Busy() const { return Job.IsValid(); }
     bool Ready() const { return Busy() && Job.IsReady(); }
@@ -94,10 +137,12 @@ struct FChannel
     void Start(int32 Port, FString Route, int32 Limit, FString Body = FString())
     {
         check(!Busy());
+        if (!Curl) Curl = MakeShared<FCurlScope, ESPMode::ThreadSafe>();
         const FString URL = FString::Printf(TEXT("http://127.0.0.1:%d/v1/%s"), Port, *Route);
-        Job = Async(EAsyncExecution::ThreadPool, [URL, Limit, Payload=MoveTemp(Body)]()
+        Job = Async(EAsyncExecution::ThreadPool, [URL, Limit, Scope=Curl, Payload=MoveTemp(Body)]()
         {
             FPacket Out;
+            if (!Scope->Ready) return Out;
             Out.Limit = Limit;
             CURL* Easy = curl_easy_init();
             if (!Easy) return Out;
@@ -144,7 +189,11 @@ struct FPortrait
         const int32 W = Decoder->GetWidth(), H = Decoder->GetHeight();
         if (W<1 || H<1 || W>512 || H>512 || (bSquare && (W!=512 || H!=512))) return false;
         FImage Image;
-        if (!Decoder->GetRawImage(Image)) return false;
+        // The editor links ImageWrapper as a separate module and does not
+        // export the nonvirtual IImageWrapper::GetRawImage overload. Use
+        // the module API after bounding JPEG dimensions above.
+        if (!Module.DecompressImage(Jpeg.GetData(), Jpeg.Num(), Image) ||
+            Image.SizeX!=W || Image.SizeY!=H || Image.NumSlices!=1) return false;
         Image.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
         if (Image.RawData.Num()!=W*H*4) return false;
         if (!Texture.IsValid() || Texture->GetSizeX()!=W || Texture->GetSizeY()!=H)
@@ -192,15 +241,20 @@ public:
     double NextFrame = 0, NextState = 0, NextCast = 0, LastPortrait = 0;
     FString Caption, Phase, Notice;
     bool bPaused = false, bMuted = false, bStopQueued = false;
+    bool bLocalChat = false, bDiscardState = false;
+    FString PendingOp, PendingLine;
+#if PLATFORM_LINUX
     FProcHandle Webcam;
     void* Read = nullptr;
     void* Write = nullptr;
     double Deadline = 0;
     TArray<uint8> Snapshot;
+#endif
     FDelegateHandle ActivationHandle;
 
     void Forget()
     {
+#if PLATFORM_LINUX
         if (Webcam.IsValid())
         {
             if (FPlatformProcess::IsProcRunning(Webcam)) FPlatformProcess::TerminateProc(Webcam);
@@ -209,6 +263,7 @@ public:
         if (Read || Write) FPlatformProcess::ClosePipe(Read, Write);
         Read = Write = nullptr;
         Snapshot.Empty();
+#endif
         Photo.Empty();
         Still.Brush.SetResourceObject(nullptr);
         Still.Texture.Reset();
@@ -220,6 +275,7 @@ public:
         Forget();
         if (Sound.IsValid()) Sound->Stop();
         RequestedAudio = Heard = Wanted = -1;
+        bLocalChat = false;
         bPaused = true;
     }
 
@@ -244,7 +300,7 @@ public:
             return;
         }
         Photo = MoveTemp(Jpeg);
-        Notice = TEXT("Review this still. Ask sends it once to your local bridge.");
+        Notice = TEXT("Review the preview. Only Ask about still sends this image.");
     }
 
     void Gallery()
@@ -273,6 +329,7 @@ public:
         Show(TArray<uint8>(Jpeg.GetData(),int32(Jpeg.Num())));
     }
 
+#if PLATFORM_LINUX
     // Explicit one-shot local camera. Only a still is held for review.
     void CameraStill()
     {
@@ -304,6 +361,8 @@ public:
         }
     }
 
+#endif
+
     void Send(const FString& Op)
     {
         if (bViewOnly || bPaused) return;
@@ -320,8 +379,21 @@ public:
             Notice = TEXT("Command pending. Try again shortly.");
             return;
         }
-        auto Json = MakeShared<FJsonObject>();
-        Json->SetStringField(TEXT("op"),Op);
+        TSharedPtr<FJsonObject> Json;
+        if (Op==TEXT("chat") || Op==TEXT("reset"))
+        {
+            if (!bLocalChat) { Notice = TEXT("Local chat unavailable."); return; }
+            const FString Line = Op==TEXT("chat") ? Input->GetText().ToString() : FString();
+            Json = LocalCommand(bLocalChat, Op, Line);
+            if (!Json) { Notice = TEXT("Enter a question of 1 to 320 characters."); return; }
+            PendingLine = Line;
+            if (Op==TEXT("chat")) bMuted = false;
+        }
+        else
+        {
+            Json = MakeShared<FJsonObject>();
+            Json->SetStringField(TEXT("op"),Op);
+        }
         if (Op==TEXT("select"))
         {
             if (!Cast.IsValidIndex(Selected)) return;
@@ -330,7 +402,7 @@ public:
         if (Op==TEXT("ask") || Op==TEXT("speak"))
         {
             const FString Text = Input->GetText().ToString().TrimStartAndEnd();
-            if (Text.Len()>320) { Notice = TEXT("Use 320 characters or fewer."); return; }
+            if (TooLong(Text)) { Notice = TEXT("Use 320 characters or fewer."); return; }
             if (Text.IsEmpty()) { Notice = TEXT("Enter a question or a line to play."); return; }
             if (Op==TEXT("ask"))
             {
@@ -341,8 +413,9 @@ public:
             Json->SetStringField(TEXT("text"),Text);
             bMuted = false;
         }
+        PendingOp = Op;
         FString Body;
-        FJsonSerializer::Serialize(Json,TJsonWriterFactory<>::Create(&Body));
+        FJsonSerializer::Serialize(Json.ToSharedRef(),TJsonWriterFactory<>::Create(&Body));
         Commands.Start(Port,TEXT("command"),65536, MoveTemp(Body));
         Notice = TEXT("Sending…");
     }
@@ -351,11 +424,14 @@ public:
     {
         if (!State.Ready()) return;
         auto Json = State.Take().Json();
+        if (bDiscardState) { bDiscardState = false; return; }
         int32 Id = 0;
+        bLocalChat = false;
         if (!Json || !Json->TryGetNumberField(TEXT("audio"),Id) || Id<0) return;
+        bLocalChat = HasLocalChat(Json);
         Json->TryGetStringField(TEXT("phase"),Phase);
         Json->TryGetStringField(TEXT("text"),Caption);
-        Caption = Caption.Left(240);
+        Caption = Caption.Left(320);
         if (Heard<0 || Id<Heard || bMuted) Heard = Id;
         Wanted = Id;
     }
@@ -417,7 +493,7 @@ public:
         }
         if (bPaused)
         {
-            if (State.Ready()) State.Take();
+            if (State.Ready()) { State.Take(); bDiscardState = false; }
             if (Audio.Ready()) Audio.Take();
             if (Audio.Busy() || State.Busy()) return;
             bPaused = false;
@@ -442,13 +518,28 @@ public:
             NextFrame = FMath::Max(NextFrame+.04, Now+.032);
         }
         if (bViewOnly) return;
+#if PLATFORM_LINUX
         ReadCamera(Now);
+#endif
         ReceiveState();
         ReceivePeople();
         ReceiveAudio();
         if (Commands.Ready())
         {
             const int32 Result = Commands.Take().Status;
+            if (Result==202 && PendingOp==TEXT("chat") && Input->GetText().ToString()==PendingLine)
+                Input->SetText(FText::GetEmpty());
+            if (Result==202 && PendingOp==TEXT("reset"))
+            {
+                if (Sound.IsValid()) Sound->Stop();
+                bMuted = true;
+                RequestedAudio = Heard = Wanted = -1;
+                bDiscardState = State.Busy(); // Do not revive a pre-reset response.
+                Caption.Empty();
+                Phase.Empty();
+            }
+            PendingOp.Empty();
+            PendingLine.Empty();
             if (bStopQueued)
             {
                 bStopQueued = false;
@@ -504,10 +595,12 @@ public:
             Add(TEXT("›"),[Cycle](){Cycle(1);});
             Add(TEXT("Select"),[this](){Send(TEXT("select"));});
             Add(TEXT("Gallery still"),[this](){Gallery();});
+#if PLATFORM_LINUX
             if (FParse::Param(FCommandLine::Get(),TEXT("PocketWebcam")))
                 Add(TEXT("Take webcam still"),[this](){CameraStill();});
+#endif
             Add(TEXT("Discard"),[this](){Forget();Notice.Empty();});
-            Add(TEXT("Ask"),[this](){Send(TEXT("ask"));});
+            Add(TEXT("Ask about still"),[this](){Send(TEXT("ask"));});
             Add(TEXT("Play"),[this](){Send(TEXT("speak"));});
             Add(TEXT("Stop"),[this](){Send(TEXT("stop"));});
             Layout->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(14,0,14,16)
@@ -525,7 +618,20 @@ public:
                 [SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(SImage).Image(&Still.Brush)]]]
                +SHorizontalBox::Slot().FillWidth(1)
                [SAssignNew(Input,SEditableTextBox)
-                .HintText(FText::FromString(TEXT("Ask about a reviewed still, or play a line locally")))]]
+                .HintText_Lambda([this](){return FText::FromString(bLocalChat ?
+                    TEXT("Ask a question or enter a line to play") : TEXT("Ask about a reviewed still or play a line"));})]
+               +SHorizontalBox::Slot().AutoWidth().Padding(2,0)
+               [SNew(SButton).ContentPadding(FMargin(10,8)).Text(FText::FromString(TEXT("Ask local")))
+                .Visibility_Lambda([this](){return bLocalChat ? EVisibility::Visible : EVisibility::Collapsed;})
+                .IsEnabled_Lambda([this](){return !Commands.Busy() && AllowedDuring(Phase,false);})
+                .ToolTipText(FText::FromString(TEXT("Send only your text to the local chat model.")))
+                .OnClicked_Lambda([this](){Send(TEXT("chat"));return FReply::Handled();})]
+               +SHorizontalBox::Slot().AutoWidth().Padding(2,0)
+               [SNew(SButton).ContentPadding(FMargin(10,8)).Text(FText::FromString(TEXT("Reset chat")))
+                .Visibility_Lambda([this](){return bLocalChat ? EVisibility::Visible : EVisibility::Collapsed;})
+                .IsEnabled_Lambda([this](){return !Commands.Busy() && AllowedDuring(Phase,true);})
+                .ToolTipText(FText::FromString(TEXT("Stop the reply and clear this bridge’s conversation for all viewers.")))
+                .OnClicked_Lambda([this](){Send(TEXT("reset"));return FReply::Handled();})]]
               +SVerticalBox::Slot().AutoHeight()[Row]]];
         }
         Layout->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(0,0,0,10)
@@ -564,6 +670,42 @@ bool FPocketLimits::RunTest(const FString&)
     char Data[] = "img";
     TestTrue(TEXT("bounded read"), FPacket::Write(Data,1,3,&P)==3);
     TestTrue(TEXT("reject overflow"),FPacket::Write(Data,1,1,&P)==0 && P.Data.Num()==3);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPocketChat, "CI.Museum.Pocket.Chat",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FPocketChat::RunTest(const FString&)
+{
+    auto State = MakeShared<FJsonObject>();
+    TestFalse(TEXT("missing capability"), HasLocalChat(State));
+    State->SetStringField(TEXT("localChat"),TEXT("true"));
+    TestFalse(TEXT("string is not an opt-in"), HasLocalChat(State));
+    State->SetBoolField(TEXT("localChat"),false);
+    TestFalse(TEXT("disabled capability"), HasLocalChat(State));
+    State->SetBoolField(TEXT("localChat"),true);
+    TestTrue(TEXT("available capability"), HasLocalChat(State));
+    TestTrue(TEXT("chat enabled at rest"), AllowedDuring(TEXT("idle"),false));
+    TestTrue(TEXT("can retry after failure"), AllowedDuring(TEXT("error"),false));
+    for (const TCHAR* Busy : {TEXT("thinking"),TEXT("speaking")})
+    {
+        TestTrue(TEXT("reset may interrupt"), AllowedDuring(Busy,true));
+        TestFalse(TEXT("wait before asking"), AllowedDuring(Busy,false));
+    }
+    TestFalse(TEXT("reset waits for character loading"), AllowedDuring(TEXT("loading"),true));
+    TestTrue(TEXT("counts surrogate pairs"),TooLong(FString::ChrN(319,TCHAR('x')) + TEXT("🗄")));
+    const FString Line = FString::ChrN(320,TCHAR('x'));
+    TestFalse(TEXT("chat unavailable"), LocalCommand(false,TEXT("chat"),Line).IsValid());
+    TestFalse(TEXT("reset unavailable"), LocalCommand(false,TEXT("reset"),Line).IsValid());
+    TestFalse(TEXT("still is a separate action"), LocalCommand(true,TEXT("ask"),Line).IsValid());
+    TestFalse(TEXT("reject blank"), LocalCommand(true,TEXT("chat"),TEXT("  ")).IsValid());
+    TestFalse(TEXT("reject over limit"), LocalCommand(true,TEXT("chat"),Line+TEXT("x")).IsValid());
+    const auto Chat = LocalCommand(true,TEXT("chat"),Line+TEXT(" "));
+    TestTrue(TEXT("chat contains only op and trimmed text"), Chat && Chat->Values.Num()==2 &&
+        Chat->GetStringField(TEXT("op"))==TEXT("chat") && Chat->GetStringField(TEXT("text"))==Line);
+    const auto Reset = LocalCommand(true,TEXT("reset"),Line);
+    TestTrue(TEXT("reset sends no text or image"), Reset && Reset->Values.Num()==1 &&
+        Reset->GetStringField(TEXT("op"))==TEXT("reset"));
     return true;
 }
 

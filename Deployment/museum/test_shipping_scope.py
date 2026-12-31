@@ -37,17 +37,38 @@ def preprocess(name, *, shipping=True, linux_game=True, private=False):
 
 @unittest.skipUnless(CPP, "requires the host C++ preprocessor")
 class PocketScope(unittest.TestCase):
-    def test_capture_and_bridge_are_absent_in_shipping_and_off_linux(self):
-        for shipping, linux in ((1, 1), (1, 0), (0, 0), (0, 1)):
-            with self.subTest(shipping=shipping, linux=linux):
-                for name, marker in (("JunePocket.cpp", "/dev/video0"),
-                                     ("JuneMuseumSubsystem.cpp", "FJunePocket::Open")):
-                    source = re.sub(r"^#(?:include|pragma) .*", "", (MODULE / name).read_text(),
-                                    flags=re.MULTILINE)
-                    body = subprocess.run([CPP, "-E", "-P", "-x", "c++", "-",
-                                           f"-DPLATFORM_LINUX={linux}", f"-DUE_BUILD_SHIPPING={shipping}"],
-                                          input=source, text=True, capture_output=True, check=True).stdout
-                    self.assertEqual(marker in body, bool(linux and not shipping))
+    def test_bridge_needs_desktop_gate_and_webcam_needs_linux(self):
+        for shipping in (0, 1):
+            for linux in (0, 1):
+                for enabled in (0, 1):
+                    with self.subTest(shipping=shipping, linux=linux, enabled=enabled):
+                        for name, markers in (
+                            ("JunePocket.cpp", ("Ask local", "Reset chat", "curl_easy_init", "Gallery still")),
+                            ("JunePocket.h", ("class FJunePocket",)),
+                            ("JuneMuseumSubsystem.cpp", ("FJunePocket::Open", "Pocket->Tick()", "Pocket->Close()")),
+                        ):
+                            source = re.sub(r"^#(?:include|pragma) .*", "", (MODULE / name).read_text(),
+                                            flags=re.MULTILINE)
+                            body = subprocess.run(
+                                [CPP, "-E", "-P", "-x", "c++", "-", f"-DPLATFORM_LINUX={linux}",
+                                 f"-DUE_BUILD_SHIPPING={shipping}", f"-DCI_POCKET_DESKTOP={enabled}"],
+                                input=source, text=True, capture_output=True, check=True).stdout
+                            available = bool(enabled and not shipping)
+                            for marker in markers:
+                                self.assertEqual(marker in body, available, marker)
+                            if name == "JunePocket.cpp":
+                                for marker in ("/dev/video0", "CameraStill", "PocketWebcam"):
+                                    self.assertEqual(marker in body, bool(available and linux), marker)
+
+    def test_optional_desktop_marker(self):
+        rules = (SOURCE / "MetaHumanLocalLLM.Build.cs").read_text()
+        for term in ("UnrealTargetPlatform.Mac", "UnrealTargetPlatform.Win64", "!Target.WindowsPlatform.bUseXCurl",
+                     'Path.Combine(ModuleDirectory, "PocketDesktop.local")', "ExternalDependencies.Add(DesktopMarker)",
+                     "bPocket = System.IO.File.Exists(DesktopMarker)", 'PrivateDefinitions.Add("CI_POCKET_DESKTOP=1")',
+                     "bPocket && Target.Configuration != UnrealTargetConfiguration.Shipping && Target.Type != TargetType.Server"):
+            self.assertIn(term, rules)
+        self.assertIn("/Source/MetaHumanLocalLLM/PocketDesktop.local",
+                      (ROOT / ".gitignore").read_text().splitlines())
 
 
 class LinuxProjectScope(unittest.TestCase):
