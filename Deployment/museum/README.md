@@ -15,6 +15,32 @@ Use **Room** to return to June. **Next exhibit** and **Previous** focus the came
 
 See [Linux NVENC and Shipping scope](../pixelstreaming/JUNE-NVENC.md) for the standard Linux Shipping gallery, its optional local voice and walking bridge, and the separate private QA instrumentation.
 
+## Optional Linux portrait launch
+
+For a local close-up of June, rebuild the Linux Development gallery with the
+waves groom and the portrait camera. On a desktop with one RTX 4080 Laptop GPU,
+at least 3800 MiB of available VRAM and the NVIDIA Vulkan driver, run this from
+the repository root with the absolute path to your trusted packaged game.
+
+```sh
+python3 Deployment/museum/launch_portrait.py --game "$PACKAGE/MetaHumanLocalLLM/Binaries/Linux/MetaHumanLocalLLM"
+```
+
+Select **Room** to restore the portrait after inspecting an exhibit. This local
+profile keeps the normal Vulkan device checks, requests up to 640 MiB of
+read-ahead while launching, loads textures up front, and uses one graphics
+queue family for both drawing and compute. It disables ray tracing and PSO
+pre-caching for this process. Other scenes may use more memory or hitch on
+first use. Normal launches, Shipping, XR and Pixel Streaming retain their
+existing settings. The helper neither clears caches nor records output.
+
+In a separate two-actor Development benchmark the same queue optimization
+reached first textured frame readback in 1.67–1.95 seconds across eight
+app-cold runs on this GPU. Four overlapped CPU encoding. That benchmark used
+a headless viewport and host-specific CPU affinity. Measure the windowed
+launcher independently. These numbers exclude system boot, voice and network
+startup.
+
 ## Create a private staging copy
 
 Use a clean checkout. The steps below use UE 5.8 on Linux, Blender 5 and Python 3. Set `UE` to the engine root and `WORK` to a new directory outside the checkout. Set `AVATAR` to the Companion Avatar checkout with the museum export tools and `JUNE` to the prepared June.glb for which you have rights. Start the Avatar development server on loopback and install its Playwright Chromium dependency first.

@@ -853,7 +853,19 @@ void UJuneMuseumSubsystem::Inspect(int32 Index)
     // Do not recursively force the debug renderers of the Niagara guides visible.
     if (Guide.IsValid()) Guide->SetVisibility(Item<0);
     if (Hair.IsValid()) Hair->SetVisibility(Item<0);
-    Camera->GetCameraComponent()->SetFieldOfView(Item<0 ? 76.f : 79.f);
+    float Fov = Item<0 ? 76.f : 79.f;
+#if !UE_BUILD_SHIPPING && PLATFORM_LINUX
+    // The local portrait launcher frames the existing guide. Exhibit views
+    // keep their own camera, and returning to Room restores the portrait.
+    if (Item<0 && Guide.IsValid() && !bHairReel &&
+        FParse::Param(FCommandLine::Get(), TEXT("MuseumPortrait")))
+    {
+        Target = FVector(-24, 0, 156);
+        Eye = Target + FVector(-205, 0, 6);
+        Fov = 24.f;
+    }
+#endif
+    Camera->GetCameraComponent()->SetFieldOfView(Fov);
     Camera->SetActorLocationAndRotation(Eye, (Target-Eye).Rotation());
     for (const auto& Thing : Things)
     {
