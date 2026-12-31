@@ -1,4 +1,5 @@
 #include "JuneMuseumSubsystem.h"
+#include "JunePocket.h"
 #include "Avatar/CompanionFaceComponent.h"
 #include "JuneProbe.h"
 #if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA && defined(JUNE_NVENC_STAGE) && JUNE_NVENC_STAGE
@@ -1017,6 +1018,19 @@ void UJuneMuseumSubsystem::Attach()
     Player->bAutoManageActiveCameraTarget=false;
     Player->SetViewTarget(Camera.Get());
     Player->bShowMouseCursor=true;
+#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+    if (!Pocket && !bHairReel && FParse::Param(FCommandLine::Get(), TEXT("PocketAvatar")))
+    {
+        Pocket = FJunePocket::Open(GetWorld(), Camera.Get());
+        if (Pocket)
+        {
+            if (Guide.IsValid()) Guide->SetVisibility(false);
+            if (Hair.IsValid()) Hair->SetVisibility(false);
+            bRunning = true;
+            return;
+        }
+    }
+#endif
     auto Row=SNew(SHorizontalBox);
     auto Add=[&](TAttribute<FText> Title,TFunction<void()> Func)
     {
@@ -1103,7 +1117,10 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
         Player->bShowMouseCursor = false;
     }
 #else
-    if (!Panel && !bHairReel) Attach();
+    if (!Panel && !Pocket && !bHairReel) Attach();
+#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+    if (Pocket) Pocket->Tick();
+#endif
 #endif
     Age += DeltaTime;
     for (auto& Part : Parts)
@@ -1391,6 +1408,9 @@ void UJuneMuseumSubsystem::CaptureHair()
 
 void UJuneMuseumSubsystem::Deinitialize()
 {
+#if PLATFORM_LINUX && !UE_BUILD_SHIPPING
+    if (Pocket) { Pocket->Close(); Pocket.Reset(); }
+#endif
     Stream.Reset();
     Cancel();
     GuideFace = nullptr;

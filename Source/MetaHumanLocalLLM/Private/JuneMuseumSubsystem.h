@@ -45,6 +45,7 @@ private:
     TWeakObjectPtr<USkeletalMeshComponent> Guide;
     TWeakObjectPtr<UAudioComponent> Speech;
     TWeakObjectPtr<AActor> Stand;
+    TSharedPtr<class FJunePocket> Pocket;
     TSharedPtr<SWidget> Panel;
     TSharedPtr<SEditableTextBox> Input;
     TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> Pending;

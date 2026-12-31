@@ -1,5 +1,7 @@
 # June's computer museum for Unreal
 
+[Open Pocket Avatar](POCKET.md) in a local Linux Development gallery with a selectable live portrait, voice playback and one-shot image questions.
+
 [Start June’s private Shipping gallery](GALLERY.md) with the renderer and receiver in parallel, local voice and guided walking.
 
 Run an optional private desktop tour in Unreal Editor game mode. The four decades share Companion Avatar's geometry, textures, object coordinates and exhibit notes. The regular resident and map remain independent. The museum uses a prepared June rig. Its presentation uses display materials with baked vertex shading and dynamic signs. Speech drives the jaw, brows and cheeks alongside blinking and a short breathing loop. [Play timed expressions](../../Docs/FACE-FRAMES.md) from a Blueprint or C++ host.

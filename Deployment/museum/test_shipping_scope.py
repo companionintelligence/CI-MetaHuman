@@ -35,6 +35,21 @@ def preprocess(name, *, shipping=True, linux_game=True, private=False):
                           input=text, text=True, capture_output=True, check=True).stdout
 
 
+@unittest.skipUnless(CPP, "requires the host C++ preprocessor")
+class PocketScope(unittest.TestCase):
+    def test_capture_and_bridge_are_absent_in_shipping_and_off_linux(self):
+        for shipping, linux in ((1, 1), (1, 0), (0, 0), (0, 1)):
+            with self.subTest(shipping=shipping, linux=linux):
+                for name, marker in (("JunePocket.cpp", "/dev/video0"),
+                                     ("JuneMuseumSubsystem.cpp", "FJunePocket::Open")):
+                    source = re.sub(r"^#(?:include|pragma) .*", "", (MODULE / name).read_text(),
+                                    flags=re.MULTILINE)
+                    body = subprocess.run([CPP, "-E", "-P", "-x", "c++", "-",
+                                           f"-DPLATFORM_LINUX={linux}", f"-DUE_BUILD_SHIPPING={shipping}"],
+                                          input=source, text=True, capture_output=True, check=True).stdout
+                    self.assertEqual(marker in body, bool(linux and not shipping))
+
+
 class LinuxProjectScope(unittest.TestCase):
     def test_codec_plugins_match_game_target(self):
         project = json.loads((ROOT / "MetaHumanLocalLLM.uproject").read_text())

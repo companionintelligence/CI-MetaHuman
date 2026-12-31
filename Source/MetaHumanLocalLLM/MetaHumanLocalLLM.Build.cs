@@ -23,6 +23,11 @@ public class MetaHumanLocalLLM : ModuleRules
 					PrivateDefinitions.Add("JUNE_MUSEUM_SHIPPING_QA=1");
 			}
 		}
+        if (Target.Platform == UnrealTargetPlatform.Linux && Target.Configuration != UnrealTargetConfiguration.Shipping)
+        {
+            PrivateDependencyModuleNames.AddRange(new string[] { "ImageWrapper", "ImageCore", "RenderCore" });
+            AddEngineThirdPartyPrivateStaticDependencies(Target, "libcurl");
+        }
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core",
