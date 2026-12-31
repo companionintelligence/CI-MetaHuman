@@ -2,6 +2,7 @@
 
 #include "Avatar/CompanionLiveLinkFaceSource.h"
 #include "Avatar/FaceProfile.h"
+#include "Avatar/CompanionFaceComponent.h"
 #include "Containers/Ticker.h"
 #include "Features/IModularFeatures.h"
 #include "ILiveLinkClient.h"
@@ -35,7 +36,9 @@ void FLiveLinkFaceSourceSpec::Define()
 			Done.Execute();
 			return;
 		}
-		const TArray<FName> Curves = FFaceProfile::ARKitMH().AllCurves();
+		auto* Driver = NewObject<UCompanionFaceComponent>();
+		Driver->SetProfile(FFaceProfile::ARKitMH());
+		const TArray<FName> Curves = Driver->LiveLinkChannels();
 		Source = FCompanionLiveLinkFaceSource::Create(TEXT("CompanionFaceSpecSubject"), Curves);
 		if (!TestTrue("source registered", Source.IsValid() && Source->IsRegistered()))
 		{
@@ -45,6 +48,9 @@ void FLiveLinkFaceSourceSpec::Define()
 		TMap<FName, float> Frame;
 		Frame.Add(TEXT("jawOpen"), 0.6f);
 		Frame.Add(TEXT("eyeBlinkLeft"), 1.0f);
+		FCompanionFaceFrames Receiver;
+		TestTrue(TEXT("wire frame"), Receiver.Accept(TEXT(R"({"schema":"ci.face.v1","generation":1,"sample":0,"state":"pose","weights":{"noseSneerRight":0.25,"jawOpen":1}})")));
+		Receiver.BlendInto(Frame, TEXT("ARKitMH"), true);
 		Source->PushFrame(Frame);
 		Tick = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this, Done, Curves, Frame](float)
 		{
@@ -58,6 +64,7 @@ void FLiveLinkFaceSourceSpec::Define()
 			if (TestTrue("subject evaluates", Source->Evaluate(Back)))
 			{
 				TestEqual("every curve published", Back.Num(), Curves.Num());
+				TestEqual("non-viseme ARKit channel round-trips", Back.FindRef(TEXT("noseSneerRight")), 0.25f, 1e-4f);
 				TestEqual("jawOpen round-trips", Back.FindRef(TEXT("jawOpen")), 0.6f, 1e-4f);
 				TestEqual("blink round-trips", Back.FindRef(TEXT("eyeBlinkLeft")), 1.0f, 1e-4f);
 				TestEqual("unsent curves are published as zero", Back.FindRef(TEXT("mouthPucker")), 0.0f, 1e-4f);

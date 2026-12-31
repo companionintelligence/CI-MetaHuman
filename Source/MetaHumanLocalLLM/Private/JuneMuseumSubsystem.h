@@ -4,6 +4,7 @@
 #include "JuneMuseumSubsystem.generated.h"
 
 class ACameraActor;
+class UCompanionFaceComponent;
 class UGroomComponent;
 class UProceduralMeshComponent;
 class SEditableTextBox;
@@ -11,7 +12,7 @@ class FJsonObject;
 class IHttpRequest;
 
 /** Optional local development tour. No museum dependencies in the regular stage's gameplay. */
-UCLASS()
+UCLASS(BlueprintType)
 class UJuneMuseumSubsystem final : public UTickableWorldSubsystem
 {
     GENERATED_BODY()
@@ -20,7 +21,17 @@ public:
     virtual void Deinitialize() override;
     virtual void Tick(float DeltaTime) override;
     virtual TStatId GetStatId() const override { RETURN_QUICK_DECLARE_CYCLE_STAT(UJuneMuseumSubsystem, STATGROUP_Tickables); }
+
+    // Call on the playback cursor from a Blueprint or a game-thread audio host.
+    UFUNCTION(BlueprintCallable, Category = "June|Face")
+    bool ApplyFaceFrame(const FString& Json);
+    UFUNCTION(BlueprintCallable, Category = "June|Face")
+    void ResetFaceFrames();
 private:
+    UPROPERTY(Transient)
+    TObjectPtr<UCompanionFaceComponent> GuideFace;
+    float SpeechAccent = 0;
+    void UpdateFace(float Mouth, bool bPlaying, float DeltaTime);
     struct FPart
     {
         TWeakObjectPtr<UProceduralMeshComponent> Mesh;

@@ -5,6 +5,7 @@
 #include "Avatar/CompanionEmotionState.h"
 #include "Avatar/CompanionGazeState.h"
 #include "Avatar/FaceProfile.h"
+#include "Avatar/CompanionFaceFrames.h"
 #include "Voice/VisemePlanner.h"
 #include "CompanionFaceComponent.generated.h"
 
@@ -45,10 +46,22 @@ public:
 	void ApplyVisemes(const TMap<EViseme, float>& Weights);
 
 	// Escape hatch for callers that already speak the rig's own curve names (e.g. emotion poses).
-	void ApplyCurves(const TMap<FName, float>& Curves);
+	void ApplyCurves(const TMap<FName, float>& Curves, bool bExternalSpeech = false);
 
 	UFUNCTION(BlueprintCallable, Category = "MetaHumanLLM|Face")
 	void ClearFace();
+
+	// Deliver a ci.face.v1 snapshot at the audio playback cursor. A stop frame
+	// removes the overlay without stopping ordinary speech or animation.
+	UFUNCTION(BlueprintCallable, Category = "MetaHumanLLM|Face")
+	bool ApplyFaceFrame(const FString& Json);
+
+	// Call only when changing sessions. Stops within a session must retire their generation.
+	UFUNCTION(BlueprintCallable, Category = "MetaHumanLLM|Face")
+	void ResetFaceFrames();
+
+	// Static subject properties include ARKit channels absent in the native viseme set.
+	TArray<FName> LiveLinkChannels() const;
 
 	// How many of this profile's curves actually exist on the bound mesh. This is deliberately
 	// exposed rather than assumed: a rig that has these names in the editor can still ship
@@ -60,7 +73,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MetaHumanLLM|Face")
 	int32 GetProfileCurveCount() const { return CachedAllCurves.Num(); }
 
-	// The profile's whole curve set (what is zeroed every frame, and what a Live Link sink publishes).
+	// Native profile curves cleared each frame. Live Link also publishes additional wire channels.
 	const TArray<FName>& GetProfileCurves() const { return CachedAllCurves; }
 
 	// Viseme-layer gain and pose cap (see FaceGain / VisemePoseCap below). The constructor reads
@@ -198,6 +211,13 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	FCompanionFaceFrames FaceFrames;
+	TMap<FName, float> SavedExtraTargets;
+	TMap<FName, float> NativeCurves;
+	bool bPreserveArticulation = false;
+	void PublishFrame();
+	void WriteCurves(const TMap<FName, float>& Curves);
+
 	// Counts how many profile curves the bound mesh actually provides, and logs the missing ones
 	// once. Called on bind rather than per frame.
 	void ResolveCurvesAgainstMesh();

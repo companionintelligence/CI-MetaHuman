@@ -152,7 +152,7 @@ FString UCompanionFaceSubsystem::BindLiveLinkFace(AActor& Resident)
 		}
 	}
 
-	TSharedPtr<FCompanionLiveLinkFaceSource> Source = FCompanionLiveLinkFaceSource::Create(FName(*Subject), Face->GetProfileCurves());
+	TSharedPtr<FCompanionLiveLinkFaceSource> Source = FCompanionLiveLinkFaceSource::Create(FName(*Subject), Face->LiveLinkChannels());
 	Face->SetLiveLinkSink(Source, FaceMesh, ArkitMappingPoseAssetPath);
 	return FString::Printf(TEXT("LiveLink '%s' -> %s; set %s; garments %d (%d meshes led by Body)"),
 		*Subject, *Face->GetLiveLinkPoseAssetName(), Set.Num() ? *FString::Join(Set, TEXT(", ")) : TEXT("no LLink variables"),

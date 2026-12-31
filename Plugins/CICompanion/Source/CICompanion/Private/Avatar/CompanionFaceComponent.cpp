@@ -6,6 +6,7 @@
 #include "Animation/MorphTarget.h"
 #include "CICompanionEnv.h"
 #include "Avatar/CompanionLiveLinkFaceSource.h"
+#include "Voice/CIVisemeInterop.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/PoseAsset.h"
 
@@ -65,12 +66,19 @@ void UCompanionFaceComponent::BeginPlay()
 
 void UCompanionFaceComponent::SetTargetMesh(USkeletalMeshComponent* InMesh)
 {
+	if (InMesh != TargetMesh)
+	{
+		ResetFaceFrames();
+		NativeCurves.Reset();
+	}
 	TargetMesh = InMesh;
 	ResolveCurvesAgainstMesh();
 }
 
 void UCompanionFaceComponent::SetProfile(const FFaceProfile& InProfile)
 {
+	ResetFaceFrames();
+	NativeCurves.Reset();
 	Profile = InProfile;
 	// The one place the zeroing set can change, so the one place it is rebuilt.
 	CachedAllCurves = Profile.AllCurves();
@@ -79,6 +87,7 @@ void UCompanionFaceComponent::SetProfile(const FFaceProfile& InProfile)
 
 void UCompanionFaceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ResetFaceFrames();
 	if (LiveLinkSink.IsValid())
 	{
 		LiveLinkSink->Shutdown();
@@ -215,10 +224,57 @@ void UCompanionFaceComponent::ApplyVisemes(const TMap<EViseme, float>& Weights)
 	{
 		Profile.Accumulate(Pair.Key, Pair.Value, Curves);
 	}
-	ApplyCurves(Curves);
+	NativeCurves = MoveTemp(Curves);
+	bPreserveArticulation = !Weights.IsEmpty();
+	PublishFrame();
 }
 
-void UCompanionFaceComponent::ApplyCurves(const TMap<FName, float>& Curves)
+TArray<FName> UCompanionFaceComponent::LiveLinkChannels() const
+{
+	TArray<FName> Channels = CachedAllCurves;
+	const bool bMetaHuman = Profile.ProfileName == TEXT("ARKitMH");
+	if (bMetaHuman || Profile.ProfileName == TEXT("ARKit"))
+	{
+		for (FName Name : CIArkit::Names52())
+			if (!bMetaHuman || Name != TEXT("mouthClose")) Channels.AddUnique(Name);
+	}
+	return Channels;
+}
+
+bool UCompanionFaceComponent::ApplyFaceFrame(const FString& Json)
+{
+	if (!FaceFrames.Accept(Json)) return false;
+	PublishFrame();
+	return true;
+}
+
+void UCompanionFaceComponent::ResetFaceFrames()
+{
+	const bool bRelease = !FaceFrames.Weights().IsEmpty();
+	FaceFrames.Reset();
+	if (bRelease) PublishFrame();
+}
+
+void UCompanionFaceComponent::ApplyCurves(const TMap<FName, float>& Curves, bool bExternalSpeech)
+{
+	NativeCurves = Curves;
+	bPreserveArticulation = bExternalSpeech;
+	PublishFrame();
+}
+
+void UCompanionFaceComponent::PublishFrame()
+{
+	if (FaceFrames.Weights().IsEmpty())
+	{
+		WriteCurves(NativeCurves);
+		return;
+	}
+	TMap<FName, float> Composite = NativeCurves;
+	FaceFrames.BlendInto(Composite, Profile.ProfileName, bPreserveArticulation || bSpeaking || bSelfTesting);
+	WriteCurves(Composite);
+}
+
+void UCompanionFaceComponent::WriteCurves(const TMap<FName, float>& Curves)
 {
 	// Recorded here rather than at the call sites so every path — tick, ClearFace, ApplyVisemes —
 	// agrees on whether the mesh currently holds anything that will need clearing.
@@ -229,10 +285,12 @@ void UCompanionFaceComponent::ApplyCurves(const TMap<FName, float>& Curves)
 		// The whole curve set every frame, zeros included (Live Link latches unsent properties), and
 		// bounded to 0..1: the ARKit mapping's poses are authored for that range.
 		TMap<FName, float> Frame;
-		Frame.Reserve(CachedAllCurves.Num());
-		for (const FName& Curve : CachedAllCurves)
+		// The source enumerates the static channel names, using zero for
+		// missing values. Keep the full set of supplied semantic channels.
+		Frame.Reserve(Curves.Num());
+		for (const auto& Pair : Curves)
 		{
-			Frame.Add(Curve, FMath::Clamp(Curves.FindRef(Curve), 0.0f, 1.0f));
+			Frame.Add(Pair.Key, FMath::Clamp(Pair.Value, 0.0f, 1.0f));
 		}
 		LiveLinkSink->PushFrame(Frame);
 		LastPushedJawOpen = Frame.FindRef(TEXT("jawOpen"));
@@ -242,6 +300,21 @@ void UCompanionFaceComponent::ApplyCurves(const TMap<FName, float>& Curves)
 	if (!TargetMesh)
 	{
 		return;
+	}
+
+	// The wire vocabulary extends beyond the profile's native set. Restore
+	// the value of each borrowed morph on sparse updates, stop or reset.
+	for (auto It = SavedExtraTargets.CreateIterator(); It; ++It)
+	{
+		if (Curves.Contains(It.Key()) && !NativeCurves.Contains(It.Key())) continue;
+		if (!NativeCurves.Contains(It.Key())) TargetMesh->SetMorphTarget(It.Key(), It.Value());
+		It.RemoveCurrent();
+	}
+	if (!FaceFrames.Weights().IsEmpty())
+	{
+		for (const auto& Pair : Curves)
+			if (!CachedAllCurves.Contains(Pair.Key) && !NativeCurves.Contains(Pair.Key) && !SavedExtraTargets.Contains(Pair.Key))
+				SavedExtraTargets.Add(Pair.Key, TargetMesh->GetMorphTarget(Pair.Key));
 	}
 
 	// Zero the profile's whole curve set first. Cheaper and far more robust than tracking which
@@ -549,7 +622,7 @@ void UCompanionFaceComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	// zeroes the profile's entire curve set, which is ~20 SetMorphTarget calls to accomplish
 	// nothing. The bFaceWritten latch is what still guarantees the ONE zeroing pass that clears the
 	// last expression on the way into idle.
-	if (Curves.Num() > 0 || bFaceWritten)
+	if (Curves.Num() > 0 || bFaceWritten || !FaceFrames.Weights().IsEmpty())
 	{
 		ApplyCurves(Curves);
 	}
@@ -586,6 +659,9 @@ void UCompanionFaceComponent::PlayVisemeTrack(const TArray<FVisemeSpan>& Track, 
 
 void UCompanionFaceComponent::StopSpeaking()
 {
+	const bool bRelease = !FaceFrames.Weights().IsEmpty();
+	FaceFrames.Retire();
+	if (bRelease && !bSpeaking) PublishFrame();
 	if (!bSpeaking)
 	{
 		return;

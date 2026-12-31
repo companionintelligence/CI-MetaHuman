@@ -7,10 +7,10 @@
 
 namespace CIArkit
 {
-	const TArray<FName>& Names52()
+	const TArray<FString>& WireNames52()
 	{
 		// Order is EARFaceBlendShape declaration order (ARTrackable.h), lowerCamelCase.
-		static const TArray<FName> Names = {
+		static const TArray<FString> Names = {
 			TEXT("eyeBlinkLeft"), TEXT("eyeLookDownLeft"), TEXT("eyeLookInLeft"), TEXT("eyeLookOutLeft"),
 			TEXT("eyeLookUpLeft"), TEXT("eyeSquintLeft"), TEXT("eyeWideLeft"), TEXT("eyeBlinkRight"),
 			TEXT("eyeLookDownRight"), TEXT("eyeLookInRight"), TEXT("eyeLookOutRight"), TEXT("eyeLookUpRight"),
@@ -25,6 +25,17 @@ namespace CIArkit
 			TEXT("browOuterUpLeft"), TEXT("browOuterUpRight"), TEXT("cheekPuff"), TEXT("cheekSquintLeft"),
 			TEXT("cheekSquintRight"), TEXT("noseSneerLeft"), TEXT("noseSneerRight"), TEXT("tongueOut")
 		};
+		return Names;
+	}
+
+	const TArray<FName>& Names52()
+	{
+		static const TArray<FName> Names = []()
+		{
+			TArray<FName> Result;
+			for (const FString& WireName : WireNames52()) Result.Emplace(*WireName);
+			return Result;
+		}();
 		return Names;
 	}
 

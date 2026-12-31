@@ -48,6 +48,9 @@ namespace CIArkit
 	// it just never moves the face.
 	CICOMPANION_API const TArray<FName>& Names52();
 
+	// Compare exact wire spellings before interning FNames (which fold case).
+	CICOMPANION_API const TArray<FString>& WireNames52();
+
 	// True if Name is one of the 52.
 	CICOMPANION_API bool IsCanonical(FName Name);
 

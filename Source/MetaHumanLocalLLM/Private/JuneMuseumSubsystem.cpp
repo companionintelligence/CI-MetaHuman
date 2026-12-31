@@ -1,4 +1,5 @@
 #include "JuneMuseumSubsystem.h"
+#include "Avatar/CompanionFaceComponent.h"
 #include "JuneProbe.h"
 #if UE_BUILD_SHIPPING && !JUNE_MUSEUM_SHIPPING_QA && defined(JUNE_NVENC_STAGE) && JUNE_NVENC_STAGE
 #define JUNE_LOCAL_VOICE 1
@@ -507,6 +508,7 @@ void UJuneMuseumSubsystem::StreamHair()
     {
         if (!S.bPlaying) return;
         S.bPlaying = false;
+        if (GuideFace) GuideFace->StopSpeaking();
         S.Wave->ResetAudio();
         S.Total = 0;
         S.Onset = -1;
@@ -568,6 +570,7 @@ void UJuneMuseumSubsystem::StreamHair()
             S.Window, FDateTime::UtcNow().ToUnixTimestampDecimal(), S.JawFrames);
         B.Write(FString::Printf(TEXT("Window-%02d"), S.Window));
         B.Start = 0;
+        if (GuideFace) GuideFace->StopSpeaking();
     };
     const FString File = S.Root / FString::Printf(TEXT("%08d.bin"), S.Next);
     const int64 Length = IFileManager::Get().FileSize(*File);
@@ -606,7 +609,7 @@ void UJuneMuseumSubsystem::StreamHair()
     const bool Playing = B.Start > 0;
 #endif
     const float Mouth = S.JawAtMixer(Envelope);
-    Guide->SetMorphTarget(TEXT("jawOpen"), Mouth);
+    UpdateFace(Mouth, Playing, GetWorld()->GetDeltaSeconds());
     if (S.Stride.bEnabled)
     {
         S.Stride.Follow(Playing && S.Stride.Evaluations > 0 ? Now - S.Origin : 0., *Guide->GetOwner(), *Camera.Get());
@@ -702,6 +705,14 @@ void UJuneMuseumSubsystem::OnWorldBeginPlay(UWorld& World)
         }));
     }
 #endif
+    if (Guide.IsValid())
+    {
+        // This publisher is driven manually by the existing museum mixer. Do
+        // not register a second ticker with its own speech and blink clocks.
+        GuideFace = NewObject<UCompanionFaceComponent>(Guide->GetOwner());
+        GuideFace->SetProfile(FFaceProfile::ARKit());
+        GuideFace->SetTargetMesh(Guide.Get());
+    }
     Camera = World.SpawnActor<ACameraActor>();
     Camera->GetCameraComponent()->bConstrainAspectRatio = false;
     {
@@ -868,6 +879,7 @@ void UJuneMuseumSubsystem::Toggle()
 void UJuneMuseumSubsystem::Cancel()
 {
     ++Serial;
+    if (GuideFace) GuideFace->StopSpeaking();
     if (Pending)
     {
         Pending->OnProcessRequestComplete().Unbind();
@@ -1034,6 +1046,40 @@ void UJuneMuseumSubsystem::Attach()
     Player->SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Input));
 }
 
+bool UJuneMuseumSubsystem::ApplyFaceFrame(const FString& Json)
+{
+    return Guide.IsValid() && GuideFace && GuideFace->ApplyFaceFrame(Json);
+}
+
+void UJuneMuseumSubsystem::ResetFaceFrames()
+{
+    if (GuideFace) GuideFace->ResetFaceFrames();
+}
+
+static TMap<FName, float> JuneSpeechPose(float Mouth, bool bPlaying, bool bStill, float Age, float DeltaTime, float& SpeechAccent)
+{
+    // A slow envelope links brow and cheek motion to the phrase while the
+    // jaw stays on the original mixer time. The brow rises sooner than it settles.
+    const float Target = bPlaying && !bStill ? FMath::SmoothStep(.13f, .78f, Mouth) : 0.f;
+    const float Tau = Target > SpeechAccent ? .14f : .37f;
+    SpeechAccent += (Target - SpeechAccent) * (1.f - FMath::Exp(-DeltaTime / Tau));
+    if (SpeechAccent < .001f) SpeechAccent = 0;
+    const float PhaseSeconds = FMath::Fmod(Age, 4.8f) - 2.8f;
+    const float Blink = bStill ? 0.f : 1.f - FMath::SmoothStep(0.f, PhaseSeconds < 0 ? .055f : .105f, FMath::Abs(PhaseSeconds));
+    return {
+        {TEXT("jawOpen"), Mouth},
+        {TEXT("eyeBlinkLeft"), Blink}, {TEXT("eyeBlinkRight"), Blink},
+        {TEXT("browInnerUp"), .14f * SpeechAccent},
+        {TEXT("browOuterUpLeft"), .095f * SpeechAccent}, {TEXT("browOuterUpRight"), .075f * SpeechAccent},
+        {TEXT("cheekSquintLeft"), .065f * SpeechAccent}, {TEXT("cheekSquintRight"), .065f * SpeechAccent}
+    };
+}
+
+void UJuneMuseumSubsystem::UpdateFace(float Mouth, bool bPlaying, float DeltaTime)
+{
+    if (GuideFace) GuideFace->ApplyCurves(JuneSpeechPose(Mouth, bPlaying, bStill, Age, DeltaTime, SpeechAccent), bPlaying);
+}
+
 void UJuneMuseumSubsystem::Tick(float DeltaTime)
 {
     if (!Stand.IsValid()) return;
@@ -1071,11 +1117,16 @@ void UJuneMuseumSubsystem::Tick(float DeltaTime)
             bRigAdjusted = true;
         }
         const int32 I=FMath::FloorToInt(SpeechTime*50);
-        if (!Stream) Guide->SetMorphTarget(TEXT("jawOpen"),Envelope.IsValidIndex(I)?Envelope[I]:0.f);
-        const float Blink=bStill?0.f:FMath::Max(0.f,1.f-FMath::Abs(FMath::Fmod(Age,4.8f)-2.8f)*11);
-        Guide->SetMorphTarget(TEXT("eyeBlinkLeft"),Blink);
-        Guide->SetMorphTarget(TEXT("eyeBlinkRight"),Blink);
-        if (!Stream && I>=Envelope.Num() && Speech.IsValid()) { Speech->Stop(); Speech.Reset(); }
+        if (!Stream)
+        {
+            if (I >= Envelope.Num() && Speech.IsValid())
+            {
+                Speech->Stop();
+                Speech.Reset();
+                if (GuideFace) GuideFace->StopSpeaking();
+            }
+            UpdateFace(Envelope.IsValidIndex(I) ? Envelope[I] : 0.f, Speech.IsValid(), DeltaTime);
+        }
     }
 #if !UE_BUILD_SHIPPING || JUNE_MUSEUM_SHIPPING_QA || JUNE_LOCAL_VOICE
     if (Hair.IsValid() && bSpringFallback) UpdateHair(DeltaTime);
@@ -1330,6 +1381,7 @@ void UJuneMuseumSubsystem::Deinitialize()
 {
     Stream.Reset();
     Cancel();
+    GuideFace = nullptr;
     if (Panel && GetWorld()->GetGameViewport()) GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Panel.ToSharedRef());
     Panel.Reset();
     Input.Reset();
@@ -1372,6 +1424,26 @@ void UJuneMuseumSubsystem::Walkthrough()
 }
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJuneMuseumSpeechPoseTest, "Companion.Museum.SpeechPose",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FJuneMuseumSpeechPoseTest::RunTest(const FString& Parameters)
+{
+    float Accent = 0, Fast = 0;
+    for (int32 I = 0; I < 15; ++I) JuneSpeechPose(.8f, true, false, 0, 1.f/30, Accent);
+    for (int32 I = 0; I < 60; ++I) JuneSpeechPose(.8f, true, false, 0, 1.f/120, Fast);
+    TestEqual(TEXT("frame rate independent"), Accent, Fast, 1.e-5f);
+    const auto Pose = JuneSpeechPose(.24f, true, false, 2.8f, .016f, Accent);
+    TestEqual(TEXT("audio jaw unchanged"), Pose.FindRef(TEXT("jawOpen")), .24f);
+    TestEqual(TEXT("blink apex"), Pose.FindRef(TEXT("eyeBlinkRight")), 1.f);
+    TestTrue(TEXT("sustained brow"), Pose.FindRef(TEXT("browInnerUp")) > .1f);
+    TestTrue(TEXT("asymmetric lift"), Pose.FindRef(TEXT("browOuterUpLeft")) > Pose.FindRef(TEXT("browOuterUpRight")));
+    const auto Rest = JuneSpeechPose(0, false, false, 7.f, 3.f, Accent);
+    TestEqual(TEXT("cheek returns to rest"), Rest.FindRef(TEXT("cheekSquintLeft")), 0.f);
+    TestEqual(TEXT("brow returns to rest"), Rest.FindRef(TEXT("browInnerUp")), 0.f);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJuneMuseumRoutingTest, "Companion.Museum.GuideRouting",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
