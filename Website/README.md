@@ -4,10 +4,10 @@ This static explainer is deployed as the Cloudflare Pages project `metahuman` at
 `metahuman.pages.dev`, with `metahuman.ci.computer` attached as a custom domain. Its proxied CNAME
 now points to the Pages project; allow Cloudflare to finish certificate validation before relying
 on the custom hostname. The explainer is separate from the private Pixel Streaming endpoint: only
-the explainer is public. Its three calls to action link to the public repository on GitHub, not to
-the stream: the stream runs on a Tailscale-only host behind CI Portal sign-in, which the public
-cannot open, and that host's name is deployment configuration that this public repository does not
-carry.
+the explainer is public. The main action opens the public CI Portal login. Access still requires the CI tailnet.
+The developer action links to the public GitHub repository. The private streaming hostname stays
+in deployment configuration. When editing styles, set the stylesheet query in index.html to the
+first 16 hexadecimal digits of the SHA-256 of styles.css.
 
 ## Preview
 
