@@ -21,3 +21,12 @@ h1,h2,p{margin-top:0}.hero h1{font-size:clamp(56px,8.4vw,126px);line-height:.94;
 @media(max-width:900px){.hero{grid-template-columns:1fr .78fr;padding-inline:7vw;gap:4vw}.hero h1{font-size:clamp(55px,9vw,90px)}.hero-art{width:100%}.manifesto,.how,.privacy{padding-inline:7vw}.manifesto-grid{gap:5vw}.privacy{gap:7vw}.art-aside{right:-28px}}
 @media(max-width:680px){.topbar{height:68px;padding-inline:18px}.topbar nav{display:none}.nav-cta{font-size:10px}.brand{font-size:10px;gap:7px}.brand img{width:29px;height:29px}.hero{min-height:auto;grid-template-columns:1fr;padding:68px 24px 68px;gap:42px}.hero h1{font-size:clamp(58px,16vw,94px)}.hero-art{width:min(76vw,370px);justify-self:center}.art-aside{right:-30px}.hero-index{left:24px;right:24px;bottom:18px;gap:12px;font-size:7px}.hero-index span:nth-child(2){text-align:center}.manifesto,.how,.privacy{padding:72px 24px}.manifesto-grid{grid-template-columns:1fr;gap:25px;margin-top:35px}.manifesto-copy{padding-left:18px}.feature-ribbon{grid-template-columns:1fr;margin-top:50px}.feature-ribbon>div{min-height:104px;padding:18px 0}.feature-ribbon>div+div{border-left:0;border-top:1px solid rgba(38,32,22,.2);padding-left:0}.how-head{display:block;margin-top:34px}.how-head p{margin-top:20px}.flow{grid-template-columns:1fr 1fr;margin-top:54px}.flow li{min-height:150px;padding-right:12px}.flow li+li{padding-left:16px}.flow li:nth-child(3){border-left:0;padding-left:0;border-top:1px solid var(--line)}.flow li:nth-child(3):before{top:-4px;left:0}.flow li:nth-child(4){border-top:1px solid var(--line)}.flow li:nth-child(4):before{top:-4px;left:16px}.flow-step{margin-bottom:25px}.tech-note{padding:18px;gap:14px}.tech-note p{font-size:11px}.privacy{grid-template-columns:1fr;gap:55px}.privacy h2{margin-top:34px}.privacy-stamp{width:min(74vw,290px);justify-self:center}.closing{padding:80px 24px 88px}.footer{flex-wrap:wrap;padding:20px 22px}.footer>span{order:3;flex-basis:100%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{transition:none!important;animation:none!important}}
+
+.nav-cta, .text-link { display:inline-flex; align-items:center; min-block-size:44px; }
+a:focus-visible { outline:3px solid currentColor; outline-offset:4px; }
+@media (max-width: 680px) {
+  .topbar { gap:12px; }
+  .nav-cta { font-size:12px; }
+  .hero-actions { gap:12px; }
+  .access-note { font-size:13px; line-height:1.55; }
+}
