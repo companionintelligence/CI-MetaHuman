@@ -2,9 +2,36 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+
+import numpy as np
 
 import app
+
+
+class Alignment(unittest.TestCase):
+    def synthesize(self, raw, count):
+        sess = Mock()
+        sess.run.return_value = [np.zeros((1, count), dtype=np.float32),
+                                 np.array([raw], dtype=np.float32)]
+        with patch.object(app, "_load", return_value=(sess, {"a": 1, "b": 2})), \
+             patch.object(app, "_phonemizer", return_value=lambda text: ("ab", None)), \
+             patch.object(app, "_voice", return_value=np.zeros((8, 1, 256))):
+            return app._synthesize(app.SpeakRequest(text="ab", voice="bf_emma", speed=1.08))[1]
+
+    def test_frame_predictions_match_rendered_wav(self):
+        # One frame is 600 samples. Independent rounding and a one-frame floor
+        # change internal boundaries as well as the total length.
+        timing = self.synthesize([1.6, 0.2, 3.7, 0.7], 8 * 600)
+        events = timing["spans"]
+        self.assertEqual([e["frames"] for e in events], [2, 1, 4, 1])
+        self.assertEqual([e["symbol"] for e in events], ["", "a", "b", ""])
+        self.assertEqual([e["start"] for e in events], [0, .05, .075, .175])
+        self.assertAlmostEqual(events[-1]["start"] + events[-1]["duration"], timing["audio_seconds"])
+
+    def test_preserve_other_model_timing_when_waveform_disagrees(self):
+        timing = self.synthesize([1.25, 1.25, 1.25, 1.25], 5 * 600)
+        self.assertEqual([e["frames"] for e in timing["spans"]], [1.25] * 4)
 
 
 class SpeechPair(unittest.TestCase):

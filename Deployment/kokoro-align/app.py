@@ -42,8 +42,7 @@ REPO = os.environ.get("KOKORO_REPO", "onnx-community/Kokoro-82M-v1.0-ONNX-timest
 MODEL_FILE = os.environ.get("KOKORO_MODEL_FILE", "onnx/model.onnx")
 SAMPLE_RATE = 24000
 # Kokoro emits 24kHz audio at 40 duration-frames per second, so seconds = frames / 40.
-# Confirmed empirically rather than assumed: predicted durations summed to 3.05s against
-# 3.02s of actual audio.
+# The timestamped model returns continuous predictions, before frame quantization.
 FRAME_RATE = 40.0
 
 # Optional shared token. Blank (the default) leaves speech routes open, which is only acceptable because
@@ -172,6 +171,12 @@ def _synthesize(req: SpeakRequest):
     })
     wav = wav.squeeze()
     dur = np.asarray(dur).squeeze().astype(float)
+    # Kokoro renders each phoneme for a whole number of 40 Hz frames, with
+    # a one-frame minimum. Preserve the predictions for a different model
+    # unless this rule exactly accounts for every sample of this waveform.
+    rendered_frames = np.maximum(1, np.rint(dur))
+    if rendered_frames.sum() * SAMPLE_RATE == len(wav) * FRAME_RATE:
+        dur = rendered_frames
 
     # Align the duration vector back onto the symbols. inp carries a pad at each end, so the
     # interior maps 1:1 onto the kept phonemes; anything left over is trailing silence, which
