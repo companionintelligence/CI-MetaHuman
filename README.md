@@ -7,7 +7,9 @@
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
-<p align="center"><a href="docs/README.md">Documentation</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
+[June 1.2 private source kit and release checks](Deployment/bay07/README.md#june-12-source-review-and-release-hold) · [Optional Pixel Streaming error codes](Deployment/bay07/README.md#optional-voice-error-reports)
+
+<p align="center"><a href="Docs/README.md">Documentation</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
   <a href="#build-and-test-windows"><img src="https://img.shields.io/badge/Build%20and%20run-Build%20and%20run-0a6358?style=for-the-badge&logo=windows&logoColor=white" alt="Build and run" height="30"></a>

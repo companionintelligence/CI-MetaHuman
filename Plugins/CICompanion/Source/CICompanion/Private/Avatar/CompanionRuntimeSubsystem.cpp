@@ -28,6 +28,8 @@
 #include "Async/Async.h"
 #include "PixelStreaming2Delegates.h"
 #include "Misc/CommandLine.h"
+#include "HAL/PlatformFile.h"
+#include "Misc/Paths.h"
 
 
 
@@ -154,6 +156,44 @@ void UCompanionRuntimeSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	{
 		UE_LOG(LogCompanionRuntime, Log,
 			TEXT("Phoneme alignment DISABLED (no KOKORO_ALIGNER_URL): lip-sync will use a spelling ESTIMATE."));
+	}
+
+	// Pixel Streaming visitors speak on a different device than the renderer.
+	// A trusted local STT bridge can publish one UTF-8 turn by atomic rename in
+	// a fresh, owner-only directory. No listener, simulated keys or HUD focus.
+	const FString Inbox = FPlatformMisc::GetEnvironmentVariable(TEXT("MHLLM_TRANSCRIPT_DIR"));
+	if (!Inbox.IsEmpty() && !FPaths::IsRelative(Inbox))
+	{
+		const FString File = FPaths::Combine(Inbox, TEXT("visitor.utf8"));
+		IPlatformFile& Disk = IPlatformFile::GetPlatformPhysical();
+		if (Disk.DirectoryExists(*Inbox) && !Disk.FileExists(*File))
+		{
+			InWorld.GetTimerManager().SetTimer(TranscriptTimer,
+				FTimerDelegate::CreateWeakLambda(this, [this, File]()
+				{
+					IPlatformFile& Local = IPlatformFile::GetPlatformPhysical();
+					if (!Companion || !Local.FileExists(*File))
+					{
+						return;
+					}
+					TUniquePtr<IFileHandle> Input(Local.OpenRead(*File));
+					if (!Input)
+					{
+						return;
+					}
+					const int64 Count = Input->Size();
+					ANSICHAR Bytes[2049];
+					const bool bRead = Count > 0 && Count < static_cast<int64>(sizeof(Bytes))
+						&& Input->Read(reinterpret_cast<uint8*>(Bytes), Count);
+					Input.Reset();
+					// Consume before dispatch so failures never repeat a turn.
+					if (Local.DeleteFile(*File) && bRead)
+					{
+						Bytes[Count] = 0;
+						SubmitTranscribedText(UTF8_TO_TCHAR(Bytes));
+					}
+				}), 0.02f, true);
+		}
 	}
 
 	CreateAiNotice();
@@ -542,7 +582,7 @@ bool UCompanionRuntimeSubsystem::SubmitTranscribedText(const FString& Text)
 		return false;
 	}
 
-	UE_LOG(LogCompanionRuntime, Log, TEXT("Transcribed turn (%d chars): %s"), Trimmed.Len(), *Trimmed.Left(160));
+	UE_LOG(LogCompanionRuntime, Log, TEXT("Transcribed turn (%d chars)."), Trimmed.Len());
 	if (!AnnounceUserTurn(Trimmed))
 	{
 		return true;	// held by the stage; answered when the opening lands
@@ -558,7 +598,7 @@ bool UCompanionRuntimeSubsystem::SubmitUserText(const FString& Text)
 			Companion ? TEXT("empty text") : TEXT("no companion spawned"));
 		return false;
 	}
-	UE_LOG(LogCompanionRuntime, Log, TEXT("SubmitUserText -> companion: %s"), *Text.Left(160));
+	UE_LOG(LogCompanionRuntime, Log, TEXT("Submitting %d characters to companion."), Text.Len());
 
 	// BARGE-IN, before the new turn goes anywhere. The character cancels its own in-flight request
 	// and stops the audio; everything this subsystem owns has to be torn down here or the previous
@@ -614,6 +654,7 @@ void UCompanionRuntimeSubsystem::Deinitialize()
 	{
 		FTimerManager& Timers = World->GetTimerManager();
 		Timers.ClearTimer(ChatFocusGuardHandle);
+		Timers.ClearTimer(TranscriptTimer);
 		Timers.ClearTimer(AlignmentGraceHandle);
 	}
 

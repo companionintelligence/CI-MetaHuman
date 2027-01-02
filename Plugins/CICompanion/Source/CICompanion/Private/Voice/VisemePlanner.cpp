@@ -242,6 +242,12 @@ TMap<EViseme, float> FVisemePlanner::SampleAt(const TArray<FVisemeSpan>& Track, 
 		{
 			const float Alpha = FMath::Clamp((TimeSeconds - TailStart) / Blend, 0.0f, 1.0f);
 			const EViseme NextV = Track[Index + 1].Viseme;
+			// Adjacent phonemes can share one shape (e.g. M and B). A second
+			// Add would overwrite its fading weight and momentarily open the lips.
+			if (Active.Viseme == NextV)
+			{
+				return Out;
+			}
 			if (Active.Viseme != EViseme::Sil)
 			{
 				Out.Add(Active.Viseme, 1.0f - Alpha);
@@ -278,7 +284,7 @@ EViseme FVisemePlanner::VisemeForIpa(const FString& Symbol)
 	if (Is(TEXT("f")) || Is(TEXT("v"))) return EViseme::FF;
 	if (Is(TEXT("θ")) || Is(TEXT("ð"))) return EViseme::TH;
 	if (Is(TEXT("t")) || Is(TEXT("d"))) return EViseme::DD;
-	if (Is(TEXT("k")) || Is(TEXT("g")) || Is(TEXT("ŋ"))) return EViseme::KK;
+	if (Is(TEXT("k")) || Is(TEXT("g")) || Is(TEXT("ɡ")) || Is(TEXT("ŋ"))) return EViseme::KK;
 	if (Is(TEXT("ʃ")) || Is(TEXT("ʒ")) || Is(TEXT("ʧ")) || Is(TEXT("ʤ"))
 		|| Is(TEXT("tʃ")) || Is(TEXT("dʒ"))) return EViseme::CH;
 	if (Is(TEXT("s")) || Is(TEXT("z"))) return EViseme::SS;
@@ -322,13 +328,15 @@ TArray<FVisemeSpan> FVisemePlanner::PlanFromAlignment(const TArray<FPhonemeSpan>
 		}
 		const FString Sym = In.Symbol;
 
-		// Stress marks (ˈ ˌ) are voiced AS PART OF the vowel that follows and get their own
-		// frames from the model. Emitting them as silence would punch a hole in the middle of
-		// every stressed syllable, so their time is donated forward to the next real shape.
-		const bool bStress = (Sym == TEXT("ˈ") || Sym == TEXT("ˌ"));
-		if (bStress)
+		// Kokoro assigns frames to IPA stress and length modifiers. Hold the
+		// preceding shape over these frames, including a word-final long vowel.
+		if (Sym == TEXT("ˈ") || Sym == TEXT("ˌ") || Sym == TEXT("ː") || Sym == TEXT("ˑ"))
 		{
-			continue;	// duration is absorbed by the gap-filling below
+			if (Track.Num() > 0)
+			{
+				Track.Last().DurationSeconds = In.StartSeconds + In.DurationSeconds - Track.Last().StartSeconds;
+			}
+			continue;
 		}
 
 		const EViseme V = VisemeForIpa(Sym);
@@ -340,7 +348,9 @@ TArray<FVisemeSpan> FVisemePlanner::PlanFromAlignment(const TArray<FPhonemeSpan>
 			Track.Last().DurationSeconds = (In.StartSeconds + In.DurationSeconds) - Track.Last().StartSeconds;
 			continue;
 		}
-		Track.Emplace(In.StartSeconds, In.DurationSeconds, V);
+		// Include a leading stress mark in the first shape.
+		const float Start = Track.IsEmpty() ? 0.0f : In.StartSeconds;
+		Track.Emplace(Start, In.StartSeconds + In.DurationSeconds - Start, V);
 	}
 
 	// Close any gaps left by dropped stress marks by extending each span to meet the next, so

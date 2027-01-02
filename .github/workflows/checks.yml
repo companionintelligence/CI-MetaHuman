@@ -55,6 +55,18 @@ jobs:
           --select E9,F --ignore F401 --output-format github
           Deployment Scripts
 
+      - name: Test the private microphone handoff
+        run: python -m unittest discover -s Deployment/bay07 -p 'test_june_mic.py'
+
+      - name: Check player reporting consent offline
+        run: node --test Deployment/bay07/test_june_reports.cjs
+
+      - name: Test June disclosures and the source-only review kit
+        run: |
+          python -m unittest discover -s Deployment -p 'test_june_player.py'
+          python -m unittest discover -s Scripts -p 'test_june_source.py'
+          python Scripts/june_source.py
+
       - name: Check the isolated Linux staging tree
         run: python Scripts/test_stage_runtime.py
 
@@ -115,7 +127,7 @@ jobs:
             grep -qF ">$notice <a href=\"https://ci.computer/privacy/companion-presence\"" "$page"
             # Never a tap meant for Epic's controls: the line lets pointers through, its link takes them.
             grep -F 'data-ci-companion="ci-companion-ai-notice-v1"' "$page" | grep -F 'pointer-events: none;">' \
-              | grep -qF 'style="color: inherit; pointer-events: auto;">Privacy</a>'
+              | grep -F 'style="color: inherit; pointer-events: auto;">Privacy</a>' > /dev/null
           done
           printf '<html><head><title>Pixel Streaming</title></head><body></body></html>\n' > "$work/stock.html"
           cp "$work/stock.html" "$work/own-policy.html"
@@ -231,6 +243,7 @@ jobs:
         env:
           HF_HUB_OFFLINE: "1"
         run: |
+          python -m unittest test_app
           python - <<'PY'
           import struct
 
@@ -241,7 +254,7 @@ jobs:
           import app
 
           routes = {route.path for route in app.app.routes}
-          assert {"/health", "/speak"} <= routes, routes
+          assert {"/health", "/speak", "/api/v1/audio/speech", "/v1/audio/speech"} <= routes, routes
           assert app.health() == {"ok": True, "model": app.MODEL_FILE, "frame_rate": app.FRAME_RATE}
 
           # The RIFF header the client parses: sizes must agree with the payload.

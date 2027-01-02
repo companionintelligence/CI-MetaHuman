@@ -183,13 +183,17 @@ def privacy_policy_url() -> str:
 
 def patch_ai_notice(html: str) -> str:
     """The AI notice alone: the line and its Privacy link, just before </body>."""
-    if AI_NOTICE_MARKER in html:
-        return html
     if html.count("</body>") != 1:
         raise ValueError("expected exactly one </body>")
     june = os.environ.get("MHLLM_RESIDENT", "").strip().lower() == "june"
     text = "June is an AI. Her replies are generated and can be wrong." if june else AI_NOTICE_TEXT
     notice = AI_NOTICE.format(text=text, url=escape(privacy_policy_url(), quote=True))
+    if AI_NOTICE_MARKER in html:
+        # Reusing a prepatched signalling image must not silently present the
+        # previous resident's identity or point visitors at a stale privacy URL.
+        if html.count(AI_NOTICE_MARKER) != 1 or notice not in html:
+            raise ValueError("Player disclosure mismatch. Rebuild from the original player page.")
+        return html
     if june:
         # The default toolbar covers the first three lines of the chat transcript.
         notice += ("<style>#playerUI #controls{left:auto!important;right:2%!important;"
@@ -201,7 +205,7 @@ def patch_html(html: str) -> str:
     """Returns the fully patched page; raises ValueError for a page it cannot patch safely."""
     if (MARKER in html and FONT_MARKER in html and CREDITS_MARKER in html
             and AI_NOTICE_MARKER in html and not any(h in html for h in GOOGLE_FONT_HOSTS)):
-        return html
+        return patch_ai_notice(html)
     check_page(html)
     patched = html
     if MARKER not in patched:

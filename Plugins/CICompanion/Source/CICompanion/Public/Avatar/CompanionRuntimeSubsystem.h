@@ -160,6 +160,7 @@ private:
 	void RearmChatFocus();
 
 	FTimerHandle ChatFocusGuardHandle;
+	FTimerHandle TranscriptTimer;
 	// Logged once, not every quarter second: the fact that focus was recovered at all is the
 	// interesting event, and a per-tick line would bury a multi-hour kiosk log.
 	bool bLoggedChatFocusRecovery = false;

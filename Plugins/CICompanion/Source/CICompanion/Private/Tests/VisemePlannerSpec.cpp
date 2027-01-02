@@ -8,6 +8,15 @@ END_DEFINE_SPEC(FVisemePlannerSpec)
 // the backend suite.
 void FVisemePlannerSpec::Define()
 {
+	It("holds closure across contiguous phonemes sharing a shape", [this]()
+	{
+		TArray<FVisemeSpan> Track;
+		Track.Emplace(0.0f, 0.10f, EViseme::PP);
+		Track.Emplace(0.10f, 0.10f, EViseme::PP);
+		const auto Mix = FVisemePlanner::SampleAt(Track, 0.08f, 0.04f);
+		TestEqual("no dip at an M to B transition", Mix.FindRef(EViseme::PP), 1.0f);
+	});
+
 	Describe("PlanFromText", [this]()
 	{
 		It("produces nothing for empty text", [this]()
@@ -196,6 +205,22 @@ void FVisemePlannerSpec::Define()
 			{
 				const bool bHole = (S.Viseme == EViseme::Sil && S.StartSeconds < 0.10f);
 				TestFalse("no silence inside the syllable", bHole);
+			}
+		});
+
+		It("matches the shared speech track for IPA g and sustained vowels", [this, Span]()
+		{
+			TestEqual("IPA g", FVisemePlanner::VisemeForIpa(TEXT("ɡ")), EViseme::KK);
+			const auto T = FVisemePlanner::PlanFromAlignment(
+				{ Span(TEXT("ˈ"), 0.f, 0.02f), Span(TEXT("ɔ"), 0.02f, 0.08f),
+				  Span(TEXT("ː"), 0.10f, 0.05f), Span(TEXT("t"), 0.15f, 0.05f),
+				  Span(TEXT("u"), 0.20f, 0.05f), Span(TEXT("ˑ"), 0.25f, 0.03f) });
+			if (TestEqual("three shapes and rest", T.Num(), 4))
+			{
+				TestEqual("starts at zero", T[0].StartSeconds, 0.0f);
+				TestTrue("long vowel", FMath::IsNearlyEqual(T[0].DurationSeconds, 0.15f));
+				TestTrue("final modifier", FMath::IsNearlyEqual(T[3].StartSeconds, 0.28f));
+				TestEqual("ends at rest", T[3].Viseme, EViseme::Sil);
 			}
 		});
 

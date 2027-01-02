@@ -193,6 +193,176 @@ def value_structure(layout):
     return out
 
 
+def extend_machine_hall(layout, spec):
+    """Build the deep second hall before attaching the library to the far wall.
+    Dimensions in cm. The first equipment bay, desk and camera marks stay put.
+    """
+    rows, pitch = spec["rows"], spec["pitchCm"]
+    depth, lift = rows * pitch, spec["riseCm"]
+    parts, lights = layout["blockouts"], layout["lights"]
+    for p in parts:
+        name = p["name"]
+        if name in ("side_wall_L", "side_wall_R", "skirting_L", "skirting_R", "floor_tile", "ceiling_tile"):
+            p["size"][0] += depth
+            p["x"] += depth / 2
+        if name.startswith("side_wall_"):
+            p["size"][2] += lift
+            p["z"] += lift / 2
+        if name == "ceiling_tile":
+            p.update(z=p["z"] + lift, color="#284457")
+        elif name.startswith(("tbar_", "lum_")):
+            p["z"] += lift
+            if name.startswith("tbar_"):
+                p["color"] = "#38566A"
+        elif not name.startswith(("side_wall_", "skirting_L", "skirting_R")) and p["x"] > 1120 and p["kind"] in ("wall", "glass"):
+            p["x"] += depth
+
+    for light in lights:
+        if light["name"] == "corridor_practical":
+            light["x"] += depth
+    def panel(name, pos, size, color, kind="panel", owner=None, **details):
+        item = dict(name=name, x=pos[0], y=pos[1], z=pos[2], size=list(size), color=color,
+                    kind=kind, yaw=0, **details)
+        if owner:
+            item["partOf"] = owner
+        parts.append(item)
+
+    roof = 340 + lift
+    panel("Hall_upper_return", (1160+depth, 0, 340+lift/2), (20, 1700, lift), "#A13A24", "wall")
+    panel("Hall_fascia", (125, 0, 340+lift/2), (10, 1700, lift), "#284457", "wall")
+    for i in range(rows):
+        mid = 1150 + pitch*(i + .5)
+        panel("Hall_beam_%d" % i, (mid, 0, roof-6), (12, 1700, 12), "#385569", "ceiling")
+        for k, y in enumerate((-737, -339, 92, 545)):
+            # Each row opens onto the same service aisle.
+            for j in range(3):
+                x = mid + (j-1)*95
+                name = "Drive_%d_%d_%d" % (i,k,j)
+                h = 128 if k % 2 else 153
+                panel(name, (x,y,h/2), (89,82,h), "#282E33")
+                panel(name+"_door", (x,y+41,h/2), (86,2,h-22), "#AFC1C8", owner=name)
+                panel(name+"_panel", (x-45,y,h/2), (2,77,h-22),
+                      "#BD3823" if k == 0 or i%3 == 1 else "#6F99AD", owner=name)
+                panel(name+"_rack", (x-45,y,h-11), (3,78,14), "#E3DFCF", owner=name)
+                panel(name+"_slot", (x-47,y,h-11), (1,62,6), "#26292C", owner=name)
+                for n in range(3):
+                    panel(name+"_led%d" % n, (x-48,y+10*n,h-11), (1,4,2),
+                          "#FFB45E" if n == 0 else "#A2DCC6", owner=name, emissive=125)
+        for y in (-575, 0, 575):
+            key = "Hall_light_%d_%d" % (i,y)
+            # The luminous lower ring and diffuser are one fitting. Use a single
+            # broad pool per fitting instead of a separate light for each fin.
+            for j, (z, diameter, height, col, power) in enumerate((
+                    (roof-24, 10, 48, "#ABC4C9", 0), (roof-49, 162, 5, "#D3DCD8", 45),
+                    (roof-60, 131, 18, "#D6D8C9", 40), (roof-76, 96, 14, "#F5ECD8", 70),
+                    (roof-106, 63, 46, "#FFF8E6", 255), (roof-131, 99, 5, "#F8F0D8", 170))):
+                panel(key+"_%d" % j, (mid,y,z), (diameter,diameter,height), col, "troffer",
+                      shape="cylinder", axis="z", castShadow=False, emissive=power)
+            for j in range(8):
+                import math
+                a = j * math.pi / 4
+                panel(key+"_fin%d" % j, (mid+44*math.cos(a),y+44*math.sin(a),roof-113),
+                      (7,7,62), "#FFF5DF", "troffer", castShadow=False, emissive=95)
+            lights.append(dict(name=key, type="rect", x=mid, y=y, z=roof-143, yaw=0, pitch=-90,
+                               intensity=1640, units="cd", kelvin=4650, sizeCm=[120,210],
+                               radiusCm=760, shadows=False, lightingChannels=[0,1]))
+        for side in (-1,1):
+            for j in range(5):
+                panel("Baffle_%d_%d_%d" % (i, side, j), (mid+(j-2)*pitch/5, side*829, roof-125),
+                      (18,40,248), "#E0DDD1", "wall")
+    # The library shares the wall's transform, including its clock and glazing.
+    return dict(spec, window=dict(spec["window"], x=spec["window"]["x"]+depth))
+
+
+def dress_tape_library(layout, spec):
+    """June's night shift. Extend the end of the tape aisle into the wall recess.
+    Keep these in the regular placement, attachment and cook census. All units cm.
+    """
+    import math
+    if spec.get("rows"):
+        spec = extend_machine_hall(layout, spec)
+    parts = layout["blockouts"]
+    by_name = {p["name"]: p for p in parts}
+    back = by_name.get(spec["alcove"])
+    source = by_name.get(spec["prototype"])
+    if not (source and back):
+        raise ValueError("Tape library needs an alcove and a complete drive prototype")
+
+    def turn(base, dx, dy):
+        a = math.radians(base["yaw"])
+        return dict(x=base["x"] + dx*math.cos(a) - dy*math.sin(a),
+                    y=base["y"] + dx*math.sin(a) + dy*math.cos(a), yaw=base["yaw"])
+
+    # Face local -X as in the original row. Copy the complete assembly, including
+    # child references so the inspection windows turn on their own spindles.
+    pattern = [p for p in parts if p == source or p.get("partOf") == source["name"]]
+    # Keep the frames parallel to the lintel. The original recess back is
+    # skewed ten degrees and has a different datum from the wall opening.
+    facade = dict(name=back["name"], **spec["window"])
+    for n, offset in enumerate(spec["bays"]):
+        name = "T3420_L%d" % n
+        mount = turn(facade, 52, offset)
+        for p in pattern:
+            obj = p.copy()
+            for key in ("name", "partOf", "attachTo"):
+                if key in obj:
+                    obj[key] = obj[key].replace(source["name"], name)
+            obj.update(turn(mount, source["y"]-p["y"], p["x"]-source["x"]))
+            if obj["name"].endswith("_addr"):
+                obj["text"] = str(189+n)
+            parts.append(obj)
+
+    def plate(base, key, x, y, z, d, w, h, colour, **kwargs):
+        parts.append(dict(name=base["name"]+"_"+key, kind="panel", partOf=base["name"],
+                          z=z, size=[d, w, h],
+                          color=colour, **turn(base, x, y), **kwargs))
+
+    enamel, aluminium, coal = spec["finishes"]
+    drives = {p["name"] for p in parts if p.get("size") == source["size"] and p["name"].startswith("T3420_")}
+    for p in list(parts):
+        if not p["name"].startswith("T3420_"):
+            continue
+        if p["name"].endswith("_lower"):
+            p.update(color=aluminium, rough=0.32, metallic=0.25)
+        elif "_col_" in p["name"]:
+            p["color"] = "#464747"
+        elif p["name"].endswith("_reel_mach"):
+            p["color"] = "#E1D9C3"
+        elif p["name"].endswith("_reel_file") and p["name"].split("_")[1][-1] in "0268":
+            p["color"] = "#C74C34"
+        elif p["name"] in drives:
+            p.update(color=enamel, rough=0.3)
+            plate(p, "apron", -40, 0, 93, 3, 72, 16, enamel, rough=0.27)
+            plate(p, "grip", -42, -30, 93, 1.4, 2, 11, aluminium, metallic=0.55)
+            plate(p, "lock", -42, 27, 97, 1.2, 9, 2, coal)
+            plate(p, "vent", -40, 0, 13, 2, 65, 10, coal)
+            for i in range(4):
+                plate(p, "rail%d" % i, -41, 0, 10+i*2, 0.7, 65, 0.65, aluminium)
+            plate(p, "selector", -36, 0, 175, 12, 49, 10, aluminium)
+            for i in range(6):
+                plate(p, "status%d" % i, -42.5, -16+i*6, 175, 1, 4, 3,
+                      ("#FFBF61", coal, "#78B2C2", coal, coal, "#E45938")[i],
+                      emissive=125 if i in (0, 2) else 0)
+
+    # A lit office beyond the glass, with silhouettes of closed files, Venetian
+    # blinds, bronze verticals and a continuous transom. Keep the clock visible.
+    back.update(color="#FFB26B", emissive=112)
+    for k in range(3):
+        y = (k-1)*78
+        plate(facade, "light%d" % k, 61, y, 267, 47, 64, 3, "#FFE8C6", emissive=350)
+        plate(facade, "diffuser%d" % k, 82, y, 250, 2, 56, 5, "#FFF4D5", emissive=275)
+        for j in range(4):
+            plate(facade, "file%d_%d" % (k, j), 76, y+j*8-22, 208, 20, 7, 32+6*((k+j)%3),
+                  ("#794132", "#C27C48", "#B44E32", "#613F33")[j], emissive=29)
+    for k in range(9):
+        plate(facade, "slat%d" % k, 29, 0, 275-6*k, 6, 232, 1.5, "#A8734A", emissive=45)
+    for k in range(4):
+        plate(facade, "mullion%d" % k, 0, (k-1.5)*76.5, 139, 7, 3, 278, coal)
+    plate(facade, "bar", 0, 0, 189, 8, 232, 6, coal)
+    plate(facade, "glazing", 4.5, 0, 235, 0.6, 229, 86, "#8AA6A7", opacity=0.12, rough=0.07)
+    plate(facade, "strip", 3, 0, 185, 7, 229, 2, "#FFF1CE", emissive=249)
+
+
 def dressing_overlaps(layout, min_depth_cm=0.2):
     """Boxes of DIFFERENT objects that overlap by more than min_depth_cm on every axis. Structure against
     structure is skipped (walls, floor, ceiling, facade, glass), but wall-mounted dressing (census
@@ -315,9 +485,15 @@ def main(argv=None):
     if a.check:
         ok = check_ini(a.ini, a.layout)
         print("%s: stage section %s" % (a.ini, "matches the layout" if ok else "is STALE; run Deployment/stage_layout.py"))
-        for name, passed, detail in gates(load(a.layout)):
-            print("gate %s: %s (%s)" % ("PASS" if passed else "FAIL", name, detail))
-            ok = ok and passed
+        layout = load(a.layout)
+        library = layout.get("tapeLibrary")
+        for variant in ("base", "library") if library else ("base",):
+            if variant == "library":
+                dress_tape_library(layout, library)
+                print("Checking %s tape library" % library["resident"])
+            for name, passed, detail in gates(layout):
+                print("gate %s: %s (%s)" % ("PASS" if passed else "FAIL", name, detail))
+                ok = ok and passed
         return 0 if ok else 1
     changed = write_ini(a.ini, a.layout)
     print("%s: stage section %s" % (a.ini, "rewritten" if changed else "already current"))

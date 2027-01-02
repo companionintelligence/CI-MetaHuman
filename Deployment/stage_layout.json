@@ -1,4 +1,15 @@
 {
+  "tapeLibrary": {
+    "resident": "june",
+    "rows": 4,
+    "pitchCm": 400,
+    "riseCm": 165,
+    "alcove": "recess_back",
+    "prototype": "T3420_8",
+    "window": {"x": 1156, "y": -660, "yaw": 0},
+    "bays": [-76.5, 0, 76.5],
+    "finishes": ["#BD361F", "#D0CDC2", "#242426"]
+  },
   "meta": {
     "schema": "ci-stage-layout/1",
     "concept": "Perimeter-first machine room (iteration 2's winner, variant A, with the judges' grafts from variant B): continuous machine rows along every usable wall (the 3420 tape string on the left wall, the 1401 line-up across the head wall, a 3350 string standing free on its rear service aisle and closed by the down-flow air unit on the right), a T-bar ceiling with troffer rows over the aisles, a raised floor, and a working office zone of desks and tables at 74 cm with the small computers on them; her at the 1407 with the 3420 string receding behind her left shoulder",

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>June • Private voice session</title>
+<link rel="stylesheet" href="/mic.css">
+<script defer src="/mic.js"></script>
+<main>
+  <iframe title="June in the machine hall" src="PLAYER_ORIGIN/?AutoConnect=true&amp;AutoPlayVideo=true" allow="autoplay; fullscreen"></iframe>
+  <section aria-label="Talk with June">
+    <div class="label"><b>Bay 07</b><small>June · AI guide</small></div>
+    <p id="status" role="status">Only speech recorded while holding Talk goes to the private transcription service. June receives the text.</p>
+    <div class="actions">
+      <button id="enable">Enable voice</button>
+      <button id="talk" aria-pressed="false" hidden>Hold to talk</button>
+      <button id="cancel" hidden>Cancel</button>
+      <button id="disable" hidden>Voice off</button>
+    </div>
+  </section>
+  <aside id="report" data-available="REPORTS_ENABLED" hidden>
+    <p id="disclosure" role="status"></p>
+    <button id="share" aria-describedby="disclosure">Share once</button>
+    <button id="dismiss">Dismiss</button>
+  </aside>
+</main>
+</html>
